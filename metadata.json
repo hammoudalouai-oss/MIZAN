@@ -1,0 +1,6 @@
+{
+  "name": "مِيزَان — MIZAN",
+  "description": "نظام شخصي هادئ لترتيب حياتك، طاقتك، وأهدافك بوضوح واتزان.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
