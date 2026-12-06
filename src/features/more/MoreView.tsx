@@ -1,4 +1,5 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
+import { motion } from 'motion/react';
 import {
   BookOpen,
   Car,
@@ -14,6 +15,7 @@ import {
 import { buildSpacedReviewQueue } from '../../engine/quranEngine';
 import { applySeasonCalibration } from '../../engine/seasonEngine';
 import { hapticsService } from '../../services/hapticsService';
+import { localDateKey } from '../../utils/dateKey';
 import type {
   BodySeasonFocus,
   ClothingCategory,
@@ -37,14 +39,36 @@ import type {
   WardrobeOccasion,
   WishlistTier,
 } from '../../types/mizan';
-import { AiStudioView } from '../ai_studio/AiStudioView';
-import { SettingsView } from '../dashboard/SettingsView';
-import { SmartGarageView } from '../garage/SmartGarageView';
-import { HealthRecoveryView } from '../health_recovery/HealthRecoveryView';
-import { MizanMapsView } from '../maps/MizanMapsView';
-import { QuranHifzView } from '../quran_hifz/QuranHifzView';
-import { LifeToolsHub } from '../tools/LifeToolsHub';
-import { WardrobeStudioView } from '../wardrobe/WardrobeStudioView';
+import { ViewFallback } from '../../components/ViewFallback';
+
+const AiStudioView = lazy(() =>
+  import('../ai_studio/AiStudioView').then((m) => ({ default: m.AiStudioView }))
+);
+const SettingsView = lazy(() =>
+  import('../dashboard/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const SmartGarageView = lazy(() =>
+  import('../garage/SmartGarageView').then((m) => ({ default: m.SmartGarageView }))
+);
+const HealthRecoveryView = lazy(() =>
+  import('../health_recovery/HealthRecoveryView').then((m) => ({
+    default: m.HealthRecoveryView,
+  }))
+);
+const MizanMapsView = lazy(() =>
+  import('../maps/MizanMapsView').then((m) => ({ default: m.MizanMapsView }))
+);
+const QuranHifzView = lazy(() =>
+  import('../quran_hifz/QuranHifzView').then((m) => ({ default: m.QuranHifzView }))
+);
+const LifeToolsHub = lazy(() =>
+  import('../tools/LifeToolsHub').then((m) => ({ default: m.LifeToolsHub }))
+);
+const WardrobeStudioView = lazy(() =>
+  import('../wardrobe/WardrobeStudioView').then((m) => ({
+    default: m.WardrobeStudioView,
+  }))
+);
 
 export type MoreSegmentId =
   | 'hub'
@@ -165,7 +189,7 @@ export const MoreView: React.FC<MoreViewProps> = (props) => {
     }
   }, [props.activeSegment, enabledModules.wardrobe, enabledModules.garage, props]);
 
-  const todayKey = new Date().toISOString().slice(0, 10);
+  const todayKey = localDateKey();
   const quranPagesToday =
     props.state.quran.lastReadDateKey === todayKey
       ? props.state.quran.pagesReadToday
@@ -206,8 +230,8 @@ export const MoreView: React.FC<MoreViewProps> = (props) => {
         },
         {
           id: 'tools',
-          title: 'الأدوات اليومية',
-          subtitle: '20 أداة عملية دون إنترنت',
+          title: 'أدوات يومية بدون نت',
+          subtitle: 'تسبيح، أذكار، تنفس، ومؤقتات',
           icon: Wrench,
           iconBg: 'bg-[#E5B869]/12 text-[#E5B869]',
         },
@@ -218,8 +242,8 @@ export const MoreView: React.FC<MoreViewProps> = (props) => {
       items: [
         {
           id: 'ai',
-          title: 'استوديو الذكاء',
-          subtitle: 'مساعد وتوجيه مخصص بالذكاء الاصطناعي',
+          title: 'المساعد الذكي',
+          subtitle: 'اسأل بالكتابة أو الصوت لتحليل يومك',
           icon: Sparkles,
           iconBg: 'bg-[#2DD4BF]/12 text-[#2DD4BF]',
         },
@@ -270,57 +294,107 @@ export const MoreView: React.FC<MoreViewProps> = (props) => {
 
   if (props.activeSegment === 'hub') {
     return (
-      <div className="space-y-6 pb-6" data-testid="more-launcher-hub">
-        <header className="pt-1">
+      <div className="space-y-8 pb-8" data-testid="more-launcher-hub">
+        <header className="pt-2 space-y-1">
           <h1 className="text-xl font-semibold tracking-tight text-[#F8FAFC]">المزيد</h1>
-          <p className="text-xs text-[#94A3B8] mt-0.5">
-            أدواتك ووحداتك مصنّفة بهدوء حسب الغرض
+          <p className="text-xs text-[#94A3B8] mt-1">
+            كل أدواتك مرتبة بوضوح في مكان واحد
           </p>
         </header>
 
-        <div className="space-y-5">
-          {groups.map((group) => (
-            <section key={group.title} className="space-y-2">
-              <h2 className="text-xs font-medium text-[#94A3B8] px-1">{group.title}</h2>
-              <div className="mizan-card rounded-3xl divide-y divide-white/[0.06] overflow-hidden">
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      data-testid={`more-hub-item-${item.id}`}
-                      onClick={() => {
-                        hapticsService.selection();
-                        props.onChangeSegment(item.id);
-                      }}
-                      className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-right hover:bg-white/[0.025] active:bg-white/[0.04] transition-colors"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span
-                          className={`liquid-glass-btn h-10 w-10 shrink-0 rounded-2xl flex items-center justify-center ${item.iconBg}`}
-                        >
-                          <Icon className="h-4.5 w-4.5" aria-hidden="true" />
-                        </span>
-                        <div className="min-w-0">
-                          <span className="block text-sm font-medium text-[#F8FAFC] truncate">
-                            {item.title}
+        {/* High-Frequency Quick Pair (Recognition over Recall) */}
+        <div className="grid grid-cols-2 gap-3.5">
+          <motion.button
+            layoutId="more-card-ai"
+            type="button"
+            data-testid="more-hub-item-ai"
+            onClick={() => {
+              hapticsService.selection();
+              props.onChangeSegment('ai');
+            }}
+            className="mizan-card rounded-3xl p-5 text-right space-y-3 border border-[#2DD4BF]/20 hover:border-[#2DD4BF]/45 active:scale-[0.98] transition-all"
+          >
+            <span className="liquid-glass-btn h-10 w-10 rounded-2xl flex items-center justify-center bg-[#2DD4BF]/12 text-[#2DD4BF]">
+              <Sparkles className="h-4.5 w-4.5" aria-hidden="true" />
+            </span>
+            <div>
+              <p className="text-sm font-semibold text-[#F8FAFC]">استوديو الذكاء</p>
+              <p className="text-[11px] text-[#94A3B8] mt-0.5 truncate">تحليل ومستشار شخصي</p>
+            </div>
+          </motion.button>
+
+          <motion.button
+            layoutId="more-card-quran"
+            type="button"
+            data-testid="more-hub-item-quran"
+            onClick={() => {
+              hapticsService.selection();
+              props.onChangeSegment('quran');
+            }}
+            className="mizan-card rounded-3xl p-5 text-right space-y-3 border border-[#E5B869]/20 hover:border-[#E5B869]/45 active:scale-[0.98] transition-all"
+          >
+            <span className="liquid-glass-btn h-10 w-10 rounded-2xl flex items-center justify-center bg-[#E5B869]/12 text-[#E5B869]">
+              <BookOpen className="h-4.5 w-4.5" aria-hidden="true" />
+            </span>
+            <div>
+              <p className="text-sm font-semibold text-[#F8FAFC]">القرآن والحفظ</p>
+              <p className="text-[11px] text-[#94A3B8] mt-0.5 truncate tabular-nums">
+                {quranPagesToday}/{props.state.quran.dailyPagesTarget} ص · {quranDueCount} مراجعة
+              </p>
+            </div>
+          </motion.button>
+        </div>
+
+        <div className="space-y-6">
+          {groups.map((group) => {
+            const filtered = group.items.filter(
+              (item) => item.id !== 'ai' && item.id !== 'quran'
+            );
+            if (filtered.length === 0) return null;
+            return (
+              <section key={group.title} className="space-y-2.5">
+                <h2 className="text-xs font-medium text-[#94A3B8] px-1">{group.title}</h2>
+                <div className="mizan-card rounded-3xl divide-y divide-white/[0.05] overflow-hidden">
+                  {filtered.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <motion.button
+                        layoutId={`more-card-${item.id}`}
+                        key={item.id}
+                        type="button"
+                        data-testid={`more-hub-item-${item.id}`}
+                        onClick={() => {
+                          hapticsService.selection();
+                          props.onChangeSegment(item.id);
+                        }}
+                        className="w-full min-h-[66px] px-5 py-4 flex items-center justify-between gap-3.5 text-right hover:bg-white/[0.025] active:bg-white/[0.04] transition-colors"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className={`liquid-glass-btn h-9.5 w-9.5 shrink-0 rounded-2xl flex items-center justify-center ${item.iconBg}`}
+                          >
+                            <Icon className="h-4.5 w-4.5" aria-hidden="true" />
                           </span>
-                          <span className="block text-[11px] text-[#94A3B8] truncate tabular-nums mt-0.5">
-                            {item.subtitle}
-                          </span>
+                          <div className="min-w-0">
+                            <span className="block text-sm font-medium text-[#F8FAFC] truncate">
+                              {item.title}
+                            </span>
+                            <span className="block text-[11px] text-[#94A3B8] truncate tabular-nums mt-0.5">
+                              {item.subtitle}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                      <ChevronLeft
-                        className="h-4 w-4 text-[#64748B] shrink-0"
-                        aria-hidden="true"
-                      />
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
+                        <ChevronLeft
+                          className="h-4 w-4 text-[#8191A6] shrink-0"
+                          aria-hidden="true"
+                        />
+                      </motion.button>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
         </div>
       </div>
     );
@@ -331,7 +405,11 @@ export const MoreView: React.FC<MoreViewProps> = (props) => {
   return (
     <div className="space-y-4 pb-6">
       {/* Compact Sticky Drill-Down Liquid Glass Back Bar (<= 52px) */}
-      <header className="sticky top-0 z-30 -mx-5 px-4 h-[52px] liquid-glass-header flex items-center justify-between gap-2">
+      <motion.header
+        layoutId={`more-card-${props.activeSegment}`}
+        transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+        className="sticky top-0 z-30 -mx-6 px-5 h-[54px] liquid-glass-header flex items-center justify-between gap-2"
+      >
         <button
           type="button"
           data-testid="more-back-to-hub"
@@ -348,8 +426,9 @@ export const MoreView: React.FC<MoreViewProps> = (props) => {
         <h1 className="text-sm font-semibold text-[#F8FAFC] truncate">{activeTitle}</h1>
 
         <span className="w-[72px] shrink-0" aria-hidden="true" />
-      </header>
+      </motion.header>
 
+      <Suspense fallback={<ViewFallback />}>
       {props.activeSegment === 'health' && (
         <HealthRecoveryView
           health={props.state.health}
@@ -462,6 +541,7 @@ export const MoreView: React.FC<MoreViewProps> = (props) => {
           onImportBackupState={props.onImportBackupState}
         />
       )}
+      </Suspense>
     </div>
   );
 };

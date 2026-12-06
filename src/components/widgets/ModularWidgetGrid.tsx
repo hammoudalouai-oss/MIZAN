@@ -174,13 +174,13 @@ export const ModularWidgetGrid: React.FC<ModularWidgetGridProps> = ({
           <LayoutGrid className="h-3.5 w-3.5 text-[#2DD4BF] shrink-0" aria-hidden="true" />
           <span className="truncate">
             الودجات المثبّتة
-            <span className="text-[#64748B]" aria-hidden="true">
+            <span className="text-[#8191A6]" aria-hidden="true">
               {' · '}
             </span>
             <span className={activeSeason.seasonId !== 'default' ? 'text-[#E5B869]' : 'text-[#94A3B8]'}>
               {activeSeason.shortLabel}
             </span>
-            <span className="text-[#64748B]" aria-hidden="true">
+            <span className="text-[#8191A6]" aria-hidden="true">
               {' · '}
             </span>
             <span>{liveBlock.nextPrayerLabel}</span>

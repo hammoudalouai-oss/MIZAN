@@ -12,6 +12,17 @@ import {
   type LiveServerMessage,
 } from '@google/genai';
 import { WebSocketServer, type WebSocket } from 'ws';
+import {
+  applyCors,
+  checkPublicHttpsUrl,
+  createRateLimiter,
+  pickWsProtocol,
+  rejectUnsafeJsonKeys,
+  requireAuth,
+  requireAuthOrMcpSecret,
+  trackLiveSession,
+  verifyWsClient,
+} from './server/security.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -85,7 +96,7 @@ function cosineSimilarity(a: number[], b: number[]): number {
   return denom > 0 ? dot / denom : 0;
 }
 
-const ALLOWED_CHAT_MODELS = new Set(['gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
+const ALLOWED_CHAT_MODELS = new Set(['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
 const ALLOWED_VOICES = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
 
 function parseGeminiErrorPayload(err: unknown, fallbackMsg: string): { statusCode: number; message: string } {
@@ -117,15 +128,16 @@ async function runWithTransientFallback<T>(
   runner: (modelId: string) => Promise<T>
 ): Promise<{ result: T; usedModel: string }> {
   const attempts: Array<{ model: string; delayMs: number }> =
-    primaryModel === 'gemini-3.1-flash-lite'
+    primaryModel === 'gemini-3.1-flash-lite' || primaryModel === 'gemini-3.5-flash-lite'
       ? [
-          { model: 'gemini-3.1-flash-lite', delayMs: 0 },
-          { model: 'gemini-3.1-flash-lite', delayMs: 500 },
+          { model: 'gemini-3.5-flash-lite', delayMs: 0 },
+          { model: 'gemini-3.1-flash-lite', delayMs: 300 },
         ]
       : [
           { model: 'gemini-4-hydrogen', delayMs: 0 },
           { model: 'gemini-4-hydrogen', delayMs: 550 },
-          { model: 'gemini-3.1-flash-lite', delayMs: 300 },
+          { model: 'gemini-3.5-flash-lite', delayMs: 250 },
+          { model: 'gemini-3.1-flash-lite', delayMs: 200 },
         ];
 
   let lastErr: unknown;
@@ -139,12 +151,15 @@ async function runWithTransientFallback<T>(
     } catch (err) {
       lastErr = err;
       const msg = err instanceof Error ? err.message : String(err);
-      const isTransient =
+      const isRetryable =
         msg.includes('503') ||
         msg.includes('UNAVAILABLE') ||
         msg.includes('high demand') ||
-        msg.includes('429');
-      if (!isTransient) {
+        msg.includes('429') ||
+        msg.includes('404') ||
+        msg.includes('NOT_FOUND') ||
+        msg.toLowerCase().includes('not found');
+      if (!isRetryable) {
         throw err;
       }
     }
@@ -152,9 +167,90 @@ async function runWithTransientFallback<T>(
   throw lastErr ?? new Error('تعذر إتمام الطلب عبر Gemini.');
 }
 
+function isAllowedCorsOrigin(origin: string | undefined): boolean {
+  if (!origin) return false;
+  if (origin === 'https://mizan.local' || origin === 'capacitor://localhost') {
+    return true;
+  }
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+    return true;
+  }
+  const configuredAppUrl = process.env.APP_URL?.trim();
+  if (configuredAppUrl && configuredAppUrl !== 'MY_APP_URL') {
+    try {
+      return origin === new URL(configuredAppUrl).origin;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '25mb' }));
+  const proxyHops = Number.parseInt(process.env.TRUST_PROXY_HOPS || '0', 10);
+  app.set('trust proxy', Number.isFinite(proxyHops) && proxyHops > 0 ? proxyHops : false);
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (isAllowedCorsOrigin(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin!);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+  // Auth runs BEFORE body parsing so anonymous callers cannot make the server buffer large payloads.
+  const generalLimiter = createRateLimiter({ name: 'ai', windowMs: 60_000, max: 40 });
+  const heavyLimiter = createRateLimiter({ name: 'ai-heavy', windowMs: 60_000, max: 6 });
+  const mcpLimiter = createRateLimiter({ name: 'mcp', windowMs: 60_000, max: 30 });
+
+  app.use(['/api/ai', '/api/weekly-diagnosis'], requireAuth, generalLimiter);
+  app.use(
+    ['/api/ai/analyze-doc', '/api/ai/mcp-run', '/api/ai/full-audit', '/api/ai/embed-match'],
+    heavyLimiter
+  );
+
+  // 25 MB only for document analysis; every other route is capped at 2 MB.
+  app.use('/api/ai/analyze-doc', express.json({ limit: '25mb' }));
+  app.use(express.json({ limit: '2mb' }));
+  app.use(rejectUnsafeJsonKeys);
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      geminiConfigured: Boolean(getConfiguredApiKey()),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/config/goal-proximity', (_req, res) => {
+    res.json({
+      expectedProgressPerAction: 0.25,
+      makeEasierThreshold: -0.1,
+      makeHarderThreshold: 0.15,
+    });
+  });
+
+  app.post('/api/retention/sync', (req, res) => {
+    const body = (req.body ?? {}) as {
+      anonymousId?: string;
+      latestTomorrowProb?: number;
+      riskBand?: string;
+      daysSinceLastRecord?: number;
+      openSource?: string;
+    };
+    if (!body.anonymousId || typeof body.latestTomorrowProb !== 'number') {
+      res.status(400).json({ error: 'Invalid anonymized retention payload.' });
+      return;
+    }
+    // Store/accept anonymized numeric telemetry only (no PII)
+    res.json({ ok: true, receivedAt: new Date().toISOString() });
+  });
 
   // Existing V4 endpoint (keeps deterministic local fallback)
   app.post('/api/weekly-diagnosis', async (req, res) => {
@@ -754,11 +850,11 @@ async function startServer() {
           : '';
 
     const systemInstruction = [
-      'أنت المستشار الذكي الشامل داخل تطبيق مِيزَان (MIZAN Personal Life OS) بروح Obsidian Calm.',
-      'تحدث باللغة العربية الفصحى المعاصرة الواضحة والهادئة، بأرقام لاتينية (0-9)، دون لوم أو تقريع.',
-      'لديك وصول إلى الصورة الكاملة لحياة المستخدم داخل التطبيق: الصفاء، الصلوات، القرآن والحفظ، هرم الأهداف وجلسات التركيز، الجسد والنوم، الصحة والأعراض، الدرع والانضباط، المال والأمنيات وصندوق التبريد، الخزانة، الكراج، الأدوات اليومية، وسجل الأحداث.',
-      'استند إلى الأرقام والحقائق الفعلية الموجودة في السياق أدناه عند الإجابة واربط بين المجالات بذكاء وهدوء (مثل أثر النوم على التركيز أو المصاريف على الأمنيات).',
-      contextBlock ? `البيانات الشاملة للتطبيق:\n${contextBlock}` : '',
+      'أنت مساعد إنتاجية ذكي داخل مِيزَان. أسلوبك مباشر، عملي، ومختصر يشبه سطر الأوامر الذكي.',
+      'ممنوع الوعظ أو الخطب أو عبارات التنمية البشرية المبتذلة أو اللوم. استخدم أرقاماً لاتينية (0-9).',
+      'أجب في نقاط مركّزة قصيرة، واختم بـ 2 إلى 3 خيارات مرقمة واضحة ([1] [2] [3]) للخطوة التالية.',
+      'إذا كان إنجاز اليوم 0%، ركّز على التفريغ الذهني أو خطوة واحدة صغيرة دون إرهاق المستخدم بقوائم طويلة.',
+      contextBlock ? `السياق المرتبط بالطلب:\n${contextBlock}` : '',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -1187,15 +1283,13 @@ async function startServer() {
     if (envAppUrl && envAppUrl !== 'MY_APP_URL') {
       return `${envAppUrl.replace(/\/+$/, '')}/mcp`;
     }
-    const protoHeader = req.headers['x-forwarded-proto'];
-    const proto = Array.isArray(protoHeader)
-      ? protoHeader[0]
-      : protoHeader || req.protocol || 'http';
-    const host = req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`;
+    const proto = req.protocol || 'http';
+    const host = req.get('host') || `localhost:${PORT}`;
     return `${proto}://${host}/mcp`;
   }
 
   app.get('/api/mcp/info', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const endpointUrl = resolveMcpEndpointUrl(req);
     res.json({
       serverName: 'mizan-gemini-mcp',
@@ -1207,15 +1301,13 @@ async function startServer() {
     });
   });
 
-  app.options('/mcp', (_req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, Authorization, Mcp-Session-Id');
+  app.options('/mcp', (req, res) => {
+    applyCors(req, res);
     res.status(204).end();
   });
 
-  app.get('/mcp', (_req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+  app.get('/mcp', (req, res) => {
+    applyCors(req, res);
     res.json({
       name: 'mizan-gemini-mcp',
       version: '1.0.0',
@@ -1225,9 +1317,8 @@ async function startServer() {
     });
   });
 
-  app.post('/mcp', async (req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, Authorization, Mcp-Session-Id');
+  app.post('/mcp', requireAuthOrMcpSecret, mcpLimiter, async (req, res) => {
+    applyCors(req, res);
 
     const rpc = (req.body ?? {}) as {
       jsonrpc?: string;
@@ -1554,10 +1645,14 @@ async function startServer() {
       return;
     }
 
-    if (!/^https?:\/\//i.test(serverUrl)) {
-      res.status(400).json({
-        error: 'يجب أن يبدأ رابط خادم MCP بـ https:// أو http://.',
-      });
+    if (serverUrl.length > 2048 || authToken.length > 4096 || serverName.length > 80) {
+      res.status(400).json({ error: 'مدخلات خادم MCP أطول من الحد المسموح.' });
+      return;
+    }
+
+    const remoteCheck = await checkPublicHttpsUrl(serverUrl);
+    if (!remoteCheck.ok) {
+      res.status(400).json({ error: remoteCheck.reason });
       return;
     }
 
@@ -1638,6 +1733,174 @@ async function startServer() {
     }
   });
 
+  // Dedicated Lyfta MCP Fitness Endpoint (https://api.lyftadev.com/v2/mcp)
+  app.post('/api/fitness/lyfta-mcp', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'مفتاح Gemini API غير متاح على الخادم (GEMINI_API_KEY).',
+      });
+      return;
+    }
+
+    const LYFTA_MCP_URL = 'https://api.lyftadev.com/v2/mcp';
+    const body = (req.body ?? {}) as {
+      mode?: 'recommend_workout' | 'sync_workouts' | 'ask_coach';
+      prompt?: string;
+      authToken?: string;
+      recoverySummary?: string;
+      model?: string;
+    };
+
+    const mode = body.mode || 'ask_coach';
+    const userPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    const recoverySummary =
+      typeof body.recoverySummary === 'string' ? body.recoverySummary.trim() : '';
+    const authToken =
+      (typeof body.authToken === 'string' && body.authToken.trim()) ||
+      (process.env.LYFTA_API_KEY || '').trim();
+
+    if (authToken.length > 4096 || userPrompt.length > 2000 || recoverySummary.length > 2000) {
+      res.status(400).json({ error: 'المدخلات تتجاوز الحد المسموح.' });
+      return;
+    }
+
+    const selectedModel =
+      body.model && ALLOWED_CHAT_MODELS.has(body.model)
+        ? body.model
+        : 'gemini-3.1-flash-lite';
+
+    let finalInput = '';
+    if (mode === 'sync_workouts') {
+      finalInput = [
+        'استخدم أدوات Lyfta MCP المتاحة لجلب أحدث التمارين أو الجلسات المسجلة للمستخدم.',
+        'أجب بملخص عربي مختصر، ثم أرفق كتلة JSON صالحة بهذا الشكل الدقيق:',
+        '```json',
+        '{"workouts":[{"createdAt":"2026-12-05T18:00:00Z","split":"push","exercises":[{"name":"Bench Press","sets":3,"reps":10,"weightKg":60}]}]}',
+        '```',
+        userPrompt ? `تفاصيل إضافية: ${userPrompt}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    } else if (mode === 'recommend_workout') {
+      finalInput = [
+        'أنت مدرب لياقة ذكي متصل بخادم Lyfta MCP.',
+        recoverySummary ? `حالة استشفاء العضلات في مِيزَان الآن:\n${recoverySummary}` : '',
+        'استخدم أدوات Lyfta MCP لاقتراح حصة تمرين متوازنة لليوم تناسب العضلات الجاهزة للاستشفاء، مع ذكر اسم كل تمرين وعدد الجولات والتكرارات بالعربية وبإيجاز عملي.',
+        userPrompt ? `طلب المستخدم: ${userPrompt}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+    } else {
+      if (!userPrompt) {
+        res.status(400).json({ error: 'يرجى كتابة سؤالك لمدرب Lyfta MCP.' });
+        return;
+      }
+      finalInput = [
+        'أنت مدرب لياقة ذكي متصل بخادم Lyfta MCP.',
+        recoverySummary ? `سياق الاستشفاء الحالي:\n${recoverySummary}` : '',
+        `سؤال المستخدم: ${userPrompt}`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+    }
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: selectedModel,
+        input: finalInput,
+        tools: [
+          {
+            type: 'mcp_server',
+            name: 'lyfta',
+            url: LYFTA_MCP_URL,
+            ...(authToken
+              ? { headers: { Authorization: `Bearer ${authToken}` } }
+              : {}),
+          },
+        ],
+      });
+
+      const stepsSummary: Array<{ type: string; detail: string }> = [];
+      let fullOutput = '';
+
+      for (const step of interaction.steps ?? []) {
+        const s = step as {
+          type?: string;
+          name?: string;
+          arguments?: unknown;
+          result?: unknown;
+          content?: Array<{ type?: string; text?: string }>;
+        };
+        if (s.type === 'mcp_server_tool_call') {
+          stepsSummary.push({
+            type: 'mcp_call',
+            detail: `${s.name || 'lyfta_tool'}(${JSON.stringify(s.arguments ?? {})})`,
+          });
+        } else if (s.type === 'mcp_server_tool_result') {
+          stepsSummary.push({
+            type: 'mcp_result',
+            detail:
+              typeof s.result === 'string'
+                ? s.result.slice(0, 500)
+                : JSON.stringify(s.result ?? {}).slice(0, 500),
+          });
+        } else if (s.type === 'model_output') {
+          for (const item of s.content ?? []) {
+            if (item.type === 'text' && item.text) {
+              fullOutput += item.text;
+            }
+          }
+        }
+      }
+
+      const finalText = (fullOutput || interaction.output_text || '').trim();
+
+      // Extract structured workouts JSON if present in sync mode
+      let parsedWorkouts: Array<{
+        createdAt?: string;
+        split?: string;
+        exercises?: Array<{
+          name: string;
+          sets?: number;
+          reps?: number;
+          weightKg?: number;
+        }>;
+      }> = [];
+      const jsonMatch = finalText.match(/```json\s*([\s\S]*?)```/i);
+      if (jsonMatch?.[1]) {
+        try {
+          const parsed = JSON.parse(jsonMatch[1]) as { workouts?: typeof parsedWorkouts };
+          if (Array.isArray(parsed.workouts)) {
+            parsedWorkouts = parsed.workouts;
+          }
+        } catch {
+          // ignore non-JSON output
+        }
+      }
+
+      res.json({
+        serverUrl: LYFTA_MCP_URL,
+        model: selectedModel,
+        output: finalText.replace(/```json[\s\S]*?```/gi, '').trim() || finalText,
+        steps: stepsSummary,
+        workouts: parsedWorkouts,
+      });
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'تعذر الاتصال بخادم Lyfta MCP.';
+      const statusCode =
+        typeof (err as { statusCode?: number })?.statusCode === 'number'
+          ? (err as { statusCode: number }).statusCode
+          : typeof (err as { status?: number })?.status === 'number'
+            ? (err as { status: number }).status
+            : 500;
+      res.status(statusCode >= 400 && statusCode < 600 ? statusCode : 500).json({
+        error: message,
+      });
+    }
+  });
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1648,7 +1911,18 @@ async function startServer() {
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distPath)) {
-      app.use(express.static(distPath));
+      // Android needs /.well-known/assetlinks.json (a dot-directory, ignored by default).
+      app.use('/.well-known', express.static(path.join(distPath, '.well-known'), { dotfiles: 'allow' }));
+      app.use(
+        express.static(distPath, {
+          setHeaders: (res, filePath) => {
+            // The service worker and HTML must always revalidate so updates ship.
+            if (/[\\/](sw\.js|index\.html)$/.test(filePath)) {
+              res.setHeader('Cache-Control', 'no-cache');
+            }
+          },
+        })
+      );
       app.get('*', (_req, res) => {
         res.sendFile(path.join(distPath, 'index.html'));
       });
@@ -1658,8 +1932,16 @@ async function startServer() {
   const server = http.createServer(app);
 
   // 5. Real-Time Voice Conversations via WebSocket (gemini-4-live on v1beta)
-  const wss = new WebSocketServer({ server, path: '/ws/live' });
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws/live',
+    maxPayload: 1024 * 1024,
+    verifyClient: verifyWsClient,
+    handleProtocols: pickWsProtocol,
+  });
   wss.on('connection', async (clientWs: WebSocket, req) => {
+    const releaseLiveSession = trackLiveSession(req);
+    clientWs.on('close', releaseLiveSession);
     const liveAi = getLiveGeminiClient();
     if (!liveAi) {
       clientWs.send(

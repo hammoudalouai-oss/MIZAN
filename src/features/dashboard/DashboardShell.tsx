@@ -1,12 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   BellRing,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   LayoutGrid,
+  Shield,
   X,
 } from 'lucide-react';
 import type {
@@ -63,6 +64,7 @@ import {
 } from '../../engine/focusEngine';
 import {
   calculatePrayerSchedule,
+  formatCountdownDuration,
   formatPrayerClock,
   getCurrentTimeBlockInfo,
 } from '../../engine/prayerEngine';
@@ -71,18 +73,36 @@ import {
   getAvailableWidgetDefinitions,
   resolveOrderedWidgetIds,
 } from '../../engine/widgetRegistry';
+import { ViewFallback } from '../../components/ViewFallback';
+import { authFetch } from '../../services/apiClient';
 import { hapticsService } from '../../services/hapticsService';
 import { notificationService } from '../../services/notificationService';
-import { FinanceWishlistView } from '../finance_wishlist/FinanceWishlistView';
-import { MoreView, type MoreSegmentId } from '../more/MoreView';
-import {
-  PerformanceView,
-  type PerformanceSegmentId,
-} from '../performance/PerformanceView';
-import { ShieldTabView } from '../shield/ShieldTabView';
+import { localDateKey } from '../../utils/dateKey';
+import type { MoreSegmentId } from '../more/MoreView';
+import type { PerformanceSegmentId } from '../performance/PerformanceView';
 import { WaveBreakerOverlay } from '../shield/WaveBreakerOverlay';
+import type { MizanAiAction } from '../../services/aiCommandEngine';
 import { BottomNav } from './BottomNav';
 import { TodayView } from './TodayView';
+
+const FinanceWishlistView = lazy(() =>
+  import('../finance_wishlist/FinanceWishlistView').then((m) => ({
+    default: m.FinanceWishlistView,
+  }))
+);
+const MoreView = lazy(() =>
+  import('../more/MoreView').then((m) => ({ default: m.MoreView }))
+);
+const PerformanceView = lazy(() =>
+  import('../performance/PerformanceView').then((m) => ({
+    default: m.PerformanceView,
+  }))
+);
+const ShieldTabView = lazy(() =>
+  import('../shield/ShieldTabView').then((m) => ({
+    default: m.ShieldTabView,
+  }))
+);
 
 interface DashboardShellProps {
   state: MizanState;
@@ -208,11 +228,26 @@ interface DashboardShellProps {
     causalTag: string;
   }) => void;
   onImportBackupState: (rawJson: string) => boolean;
+  onExecuteAiActions?: (actions: MizanAiAction[]) => void;
+  onAddCustomAnchor?: (title: string, cueLabel: string) => void;
 }
+
+const TAB_ORDER: DashboardTab[] = ['today', 'performance', 'shield', 'wishlist', 'more'];
 
 export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
   const { state, lastRewardFeedback } = props;
-  const [activeTab, setActiveTab] = useState<DashboardTab>('today');
+  const [activeTab, setActiveTabState] = useState<DashboardTab>('today');
+  const [tabDirection, setTabDirection] = useState<1 | -1>(1);
+  const setActiveTab = (next: DashboardTab) => {
+    setActiveTabState((prev) => {
+      if (prev !== next) {
+        const prevIdx = TAB_ORDER.indexOf(prev);
+        const nextIdx = TAB_ORDER.indexOf(next);
+        setTabDirection(nextIdx >= prevIdx ? 1 : -1);
+      }
+      return next;
+    });
+  };
   const [performanceSegment, setPerformanceSegment] = useState<PerformanceSegmentId>('body');
   const [moreSegment, setMoreSegment] = useState<MoreSegmentId>('hub');
   const [widgetsDrawerOpen, setWidgetsDrawerOpen] = useState(false);
@@ -445,7 +480,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
   }, []);
 
   useEffect(() => {
-    const todayKey = now.toISOString().slice(0, 10);
+    const todayKey = localDateKey(now);
     const prevScore = prevClarityScoreRef.current;
     prevClarityScoreRef.current = dailyClarity.score;
 
@@ -488,7 +523,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
         `نسبة كفاءة كتل التركيز: ${weeklyFocusEfficiency.efficiencyPercent}%.`,
       ].join('\n');
 
-      const res = await fetch('/api/ai/weekly-reflection', {
+      const res = await authFetch('/api/ai/weekly-reflection', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -578,7 +613,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
           };
         });
 
-      const res = await fetch('/api/ai/focus-time-suggestions', {
+      const res = await authFetch('/api/ai/focus-time-suggestions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -731,8 +766,14 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
     }
   };
 
+  const activeCovenantRemainingMs =
+    state.shield.covenant.active && state.shield.covenant.endsAt
+      ? Math.max(0, new Date(state.shield.covenant.endsAt).getTime() - now.getTime())
+      : null;
+
   return (
-    <div className="relative min-h-[100dvh] bg-transparent flex flex-col">
+    <LayoutGroup>
+      <div className="relative min-h-[100dvh] bg-transparent flex flex-col">
       {/* Ambient Atmospheric Orbs behind Liquid Glass cards */}
       <div
         aria-hidden="true"
@@ -743,13 +784,47 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
         <div className="absolute bottom-12 right-6 h-56 w-56 rounded-full bg-[radial-gradient(circle,rgba(15,118,110,0.22),transparent_72%)] blur-2xl" />
       </div>
 
-      <main className="relative z-10 flex-1 px-5 pt-safe pb-[106px]">
-        <AnimatePresence mode="wait">
+      <main className="relative z-10 flex-1 px-6 pt-safe pb-[118px]">
+        {activeCovenantRemainingMs !== null && activeTab !== 'shield' && (
+          <div className="mb-3 rounded-2xl bg-[#0F766E]/25 border border-[#2DD4BF]/35 px-3.5 py-2 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                hapticsService.selection();
+                setActiveTab('shield');
+              }}
+              className="flex items-center gap-2 text-xs text-[#F8FAFC] min-w-0"
+            >
+              <Shield className="h-3.5 w-3.5 text-[#2DD4BF] shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {activeCovenantRemainingMs === 0 ? 'اكتمل تحدي الـ 15 دقيقة!' : 'تحدي 15 دقيقة بدون تشتت نشط'}
+              </span>
+            </button>
+            {activeCovenantRemainingMs === 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  hapticsService.success();
+                  props.onCompleteCovenant();
+                }}
+                className="px-2.5 py-1 rounded-xl bg-[#E5B869] text-[#0B0F14] text-[11px] font-semibold shrink-0"
+              >
+                استلام +50
+              </button>
+            ) : (
+              <span className="text-xs font-semibold text-[#2DD4BF] tabular-nums dir-ltr shrink-0">
+                {formatCountdownDuration(activeCovenantRemainingMs)}
+              </span>
+            )}
+          </div>
+        )}
+        <AnimatePresence mode="wait" custom={tabDirection}>
           <motion.div
             key={activeTab}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
+            custom={tabDirection}
+            initial={{ opacity: 0, x: tabDirection * -18 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: tabDirection * 14 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
           >
             {activeTab === 'today' && (
@@ -760,7 +835,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
                 onCelebrateClarity={launchClarityConfetti}
                 onLogSoulPulse={props.onLogSoulPulse}
                 quickWidgetsSlot={
-                  <section aria-label="الودجات السريعة" className="space-y-3">
+                  <section aria-label="اختصارات سريعة" className="space-y-3">
                     <div className="liquid-glass-row rounded-2xl flex items-center justify-between gap-2 px-3 py-1">
                       <button
                         type="button"
@@ -776,7 +851,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
                             aria-hidden="true"
                           />
                           <span className="text-xs font-semibold text-[#F8FAFC] truncate">
-                            الودجات السريعة
+                            اختصارات سريعة
                           </span>
                           <span className="text-[11px] text-[#94A3B8] tabular-nums whitespace-nowrap">
                             · {enabledIds.length} مفعلة
@@ -784,12 +859,12 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
                         </div>
                         {widgetsDrawerOpen ? (
                           <ChevronUp
-                            className="h-4 w-4 text-[#64748B] shrink-0"
+                            className="h-4 w-4 text-[#8191A6] shrink-0"
                             aria-hidden="true"
                           />
                         ) : (
                           <ChevronDown
-                            className="h-4 w-4 text-[#64748B] shrink-0"
+                            className="h-4 w-4 text-[#8191A6] shrink-0"
                             aria-hidden="true"
                           />
                         )}
@@ -812,9 +887,11 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
                     <AnimatePresence>
                       {widgetsDrawerOpen && (
                         <motion.div
-                          initial={{ opacity: 0, height: 0 }}
-                          animate={{ opacity: 1, height: 'auto' }}
-                          exit={{ opacity: 0, height: 0 }}
+                          initial={{ opacity: 0, height: 0, scale: 0.96 }}
+                          animate={{ opacity: 1, height: 'auto', scale: 1 }}
+                          exit={{ opacity: 0, height: 0, scale: 0.96 }}
+                          transition={{ duration: 0.21, ease: [0.2, 0.8, 0.2, 1] }}
+                          style={{ transformOrigin: 'top right' }}
                           className="overflow-hidden space-y-3"
                         >
                           {customizingWidgets && (
@@ -873,6 +950,15 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
                 onOpenInsights={openInsightsSegment}
                 onOpenHealth={() => openMoreSegment('health')}
                 onOpenSeasons={() => openMoreSegment('settings')}
+                onOpenAiStudio={() => openMoreSegment('ai')}
+                onAddCustomAnchor={props.onAddCustomAnchor}
+                onExecuteAiActions={(actions) => {
+                  props.onExecuteAiActions?.(actions);
+                  for (const a of actions) {
+                    if (a.type === 'launch_wave_breaker') setWaveBreakerOpen(true);
+                    if (a.type === 'navigate_tab') setActiveTab(a.tab);
+                  }
+                }}
                 onLaunchWaveBreaker={() => setWaveBreakerOpen(true)}
                 onDismissRadar={props.onDismissRadar}
                 onPrayerCheckIn={props.onPrayerCheckIn}
@@ -883,134 +969,142 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
             )}
 
             {activeTab === 'performance' && (
-              <PerformanceView
-                state={state}
-                body={state.body}
-                focus={state.focus}
-                lifeEvents={state.lifeEvents}
-                location={state.spirit.location}
-                dailyClarityScore={dailyClarity.score}
-                weeklyHealthHabits={weeklyHealthHabits}
-                weeklyFocusEfficiency={weeklyFocusEfficiency}
-                weeklyLifeEventsCount={weeklyLifeEvents.length}
-                weeklyReflection={weeklyReflection}
-                reflectionLoading={reflectionLoading}
-                reflectionError={reflectionError}
-                onGenerateWeeklyReflection={() => void handleGenerateWeeklyReflection()}
-                focusSuggestions={focusSuggestions}
-                suggestionsLoading={suggestionsLoading}
-                suggestionsError={suggestionsError}
-                onSuggestFocusTimes={() => void handleSuggestFocusTimes()}
-                onRefreshWeeklyDiagnosis={props.onRefreshWeeklyDiagnosis}
-                activeSegment={performanceSegment}
-                onChangeSegment={setPerformanceSegment}
-                onLogWorkout={props.onLogWorkout}
-                onImportWorkouts={props.onImportWorkouts}
-                onLogSleepHours={props.onLogSleepHours}
-                onToggleHydration={props.onToggleHydration}
-                onUpdatePyramid={props.onUpdatePyramid}
-                onStartFocusBlock={props.onStartFocusBlock}
-                onCancelFocusBlock={props.onCancelFocusBlock}
-                onSubmitDeliverable={props.onSubmitDeliverable}
-                onOpenAiStudio={() => openMoreSegment('ai')}
-              />
+              <Suspense fallback={<ViewFallback />}>
+                <PerformanceView
+                  state={state}
+                  body={state.body}
+                  focus={state.focus}
+                  lifeEvents={state.lifeEvents}
+                  location={state.spirit.location}
+                  dailyClarityScore={dailyClarity.score}
+                  weeklyHealthHabits={weeklyHealthHabits}
+                  weeklyFocusEfficiency={weeklyFocusEfficiency}
+                  weeklyLifeEventsCount={weeklyLifeEvents.length}
+                  weeklyReflection={weeklyReflection}
+                  reflectionLoading={reflectionLoading}
+                  reflectionError={reflectionError}
+                  onGenerateWeeklyReflection={() => void handleGenerateWeeklyReflection()}
+                  focusSuggestions={focusSuggestions}
+                  suggestionsLoading={suggestionsLoading}
+                  suggestionsError={suggestionsError}
+                  onSuggestFocusTimes={() => void handleSuggestFocusTimes()}
+                  onRefreshWeeklyDiagnosis={props.onRefreshWeeklyDiagnosis}
+                  activeSegment={performanceSegment}
+                  onChangeSegment={setPerformanceSegment}
+                  onLogWorkout={props.onLogWorkout}
+                  onImportWorkouts={props.onImportWorkouts}
+                  onLogSleepHours={props.onLogSleepHours}
+                  onToggleHydration={props.onToggleHydration}
+                  onUpdatePyramid={props.onUpdatePyramid}
+                  onStartFocusBlock={props.onStartFocusBlock}
+                  onCancelFocusBlock={props.onCancelFocusBlock}
+                  onSubmitDeliverable={props.onSubmitDeliverable}
+                  onOpenAiStudio={() => openMoreSegment('ai')}
+                />
+              </Suspense>
             )}
 
             {activeTab === 'shield' && (
-              <ShieldTabView
-                shield={state.shield}
-                onOpenWaveBreaker={() => setWaveBreakerOpen(true)}
-                onCompleteCovenant={props.onCompleteCovenant}
-                onStartSwap={props.onStartSwap}
-                onCompleteCounterAction={props.onCompleteCounterAction}
-                onCancelSwap={props.onCancelSwap}
-                onSetPin={props.onSetVaultPin}
-                onToggleLock={props.onToggleVaultLock}
-                onUpdatePersonalMessage={props.onUpdatePersonalMessage}
-                onAddStealthHabit={props.onAddStealthHabit}
-                onResetHabitStreak={props.onResetHabitStreak}
-              />
+              <Suspense fallback={<ViewFallback />}>
+                <ShieldTabView
+                  shield={state.shield}
+                  onOpenWaveBreaker={() => setWaveBreakerOpen(true)}
+                  onCompleteCovenant={props.onCompleteCovenant}
+                  onStartSwap={props.onStartSwap}
+                  onCompleteCounterAction={props.onCompleteCounterAction}
+                  onCancelSwap={props.onCancelSwap}
+                  onSetPin={props.onSetVaultPin}
+                  onToggleLock={props.onToggleVaultLock}
+                  onUpdatePersonalMessage={props.onUpdatePersonalMessage}
+                  onAddStealthHabit={props.onAddStealthHabit}
+                  onResetHabitStreak={props.onResetHabitStreak}
+                />
+              </Suspense>
             )}
 
             {activeTab === 'wishlist' && (
-              <FinanceWishlistView
-                finance={state.finance}
-                wishlist={state.wishlist}
-                points={state.points}
-                clarity={state.clarity}
-                onLogTransaction={props.onLogTransaction}
-                onUpdateFinanceSettings={props.onUpdateFinanceSettings}
-                onAddWishlistItem={props.onAddWishlistItem}
-                onAcquireWishlistItem={props.onAcquireWishlistItem}
-                onLockInCoolingVault={props.onLockInCoolingVault}
-                onResolveCoolingItem={props.onResolveCoolingItem}
-              />
+              <Suspense fallback={<ViewFallback />}>
+                <FinanceWishlistView
+                  finance={state.finance}
+                  wishlist={state.wishlist}
+                  points={state.points}
+                  clarity={state.clarity}
+                  onLogTransaction={props.onLogTransaction}
+                  onUpdateFinanceSettings={props.onUpdateFinanceSettings}
+                  onAddWishlistItem={props.onAddWishlistItem}
+                  onAcquireWishlistItem={props.onAcquireWishlistItem}
+                  onLockInCoolingVault={props.onLockInCoolingVault}
+                  onResolveCoolingItem={props.onResolveCoolingItem}
+                />
+              </Suspense>
             )}
 
             {activeTab === 'more' && (
-              <MoreView
-                state={state}
-                activeSegment={moreSegment}
-                onChangeSegment={setMoreSegment}
-                onToggleHidePhotos={props.onToggleHidePhotos}
-                onSaveGhostPhoto={props.onSaveGhostPhoto}
-                onDeleteGhostPhoto={props.onDeleteGhostPhoto}
-                onToggleContextFlag={props.onToggleContextFlag}
-                onLogSymptom={props.onLogSymptom}
-                onCompleteHabit={props.onCompleteHabit}
-                onSkipHabit={props.onSkipHabit}
-                onChangeTrackMode={props.onChangeTrackMode}
-                onChangeDailyTarget={props.onChangeDailyTarget}
-                onLogQuranPages={props.onLogQuranPages}
-                onAddMemorizedUnit={props.onAddMemorizedUnit}
-                onReviewMemorizedUnit={props.onReviewMemorizedUnit}
-                onFetchQuranClip={props.onFetchQuranClip}
-                onCompleteRecitationListening={props.onCompleteRecitationListening}
-                onRefreshWeather={props.onRefreshWeather}
-                onSelectOccasion={props.onSelectOccasion}
-                onAcceptOutfit={props.onAcceptOutfit}
-                onToggleItemLaundry={props.onToggleItemLaundry}
-                onWashAllLaundry={props.onWashAllLaundry}
-                onAddClothingItem={props.onAddClothingItem}
-                onAddScentItem={props.onAddScentItem}
-                onUpdateVehicleProfile={props.onUpdateVehicleProfile}
-                onUpdateOdometer={props.onUpdateOdometer}
-                onLogGarageExpense={props.onLogGarageExpense}
-                onCompleteVehicleService={props.onCompleteVehicleService}
-                onAddMaintenanceToTier1={props.onAddMaintenanceToTier1}
-                onAddWishlistItem={props.onAddWishlistItem}
-                onUpdateClarity={props.onUpdateClarity}
-                onSwitchMode={props.onSwitchMode}
-                onSelectCity={props.onSelectCity}
-                onToggleModule={props.onToggleModule}
-                onSelectSeason={props.onSelectSeason}
-                onSelectBodySeasonFocus={props.onSelectBodySeasonFocus}
-                onRefreshWeeklyDiagnosis={props.onRefreshWeeklyDiagnosis}
-                onSimulateSevenDayStreak={props.onSimulateSevenDayStreak}
-                onAccelerateTimers={props.onAccelerateTimers}
-                onResetVaultPin={props.onResetVaultPin}
-                onSimulateThreeWeekFitness={props.onSimulateThreeWeekFitness}
-                onSimulateLateNightRisk={props.onSimulateLateNightRisk}
-                onSeedFourteenDayData={props.onSeedFourteenDayData}
-                onSeedDemoWardrobe={props.onSeedDemoWardrobe}
-                onSeedDemoGarage={props.onSeedDemoGarage}
-                onSeedSevenDayMixedEvents={props.onSeedSevenDayMixedEvents}
-                onCyclePreviewSeason={props.onCyclePreviewSeason}
-                onResetOnboarding={props.onResetOnboarding}
-                authUid={props.authUid}
-                authUserEmail={props.authUserEmail}
-                authUserName={props.authUserName}
-                authLoading={props.authLoading}
-                cloudSyncBusy={props.cloudSyncBusy}
-                cloudSyncFeedback={props.cloudSyncFeedback}
-                onSignInGoogle={props.onSignInGoogle}
-                onSignOutGoogle={props.onSignOutGoogle}
-                onCloudPush={props.onCloudPush}
-                onCloudPull={props.onCloudPull}
-                onLogToolEvent={props.onLogToolEvent}
-                onImportBackupState={props.onImportBackupState}
-                onNavigateTab={setActiveTab}
-              />
+              <Suspense fallback={<ViewFallback />}>
+                <MoreView
+                  state={state}
+                  activeSegment={moreSegment}
+                  onChangeSegment={setMoreSegment}
+                  onToggleHidePhotos={props.onToggleHidePhotos}
+                  onSaveGhostPhoto={props.onSaveGhostPhoto}
+                  onDeleteGhostPhoto={props.onDeleteGhostPhoto}
+                  onToggleContextFlag={props.onToggleContextFlag}
+                  onLogSymptom={props.onLogSymptom}
+                  onCompleteHabit={props.onCompleteHabit}
+                  onSkipHabit={props.onSkipHabit}
+                  onChangeTrackMode={props.onChangeTrackMode}
+                  onChangeDailyTarget={props.onChangeDailyTarget}
+                  onLogQuranPages={props.onLogQuranPages}
+                  onAddMemorizedUnit={props.onAddMemorizedUnit}
+                  onReviewMemorizedUnit={props.onReviewMemorizedUnit}
+                  onFetchQuranClip={props.onFetchQuranClip}
+                  onCompleteRecitationListening={props.onCompleteRecitationListening}
+                  onRefreshWeather={props.onRefreshWeather}
+                  onSelectOccasion={props.onSelectOccasion}
+                  onAcceptOutfit={props.onAcceptOutfit}
+                  onToggleItemLaundry={props.onToggleItemLaundry}
+                  onWashAllLaundry={props.onWashAllLaundry}
+                  onAddClothingItem={props.onAddClothingItem}
+                  onAddScentItem={props.onAddScentItem}
+                  onUpdateVehicleProfile={props.onUpdateVehicleProfile}
+                  onUpdateOdometer={props.onUpdateOdometer}
+                  onLogGarageExpense={props.onLogGarageExpense}
+                  onCompleteVehicleService={props.onCompleteVehicleService}
+                  onAddMaintenanceToTier1={props.onAddMaintenanceToTier1}
+                  onAddWishlistItem={props.onAddWishlistItem}
+                  onUpdateClarity={props.onUpdateClarity}
+                  onSwitchMode={props.onSwitchMode}
+                  onSelectCity={props.onSelectCity}
+                  onToggleModule={props.onToggleModule}
+                  onSelectSeason={props.onSelectSeason}
+                  onSelectBodySeasonFocus={props.onSelectBodySeasonFocus}
+                  onRefreshWeeklyDiagnosis={props.onRefreshWeeklyDiagnosis}
+                  onSimulateSevenDayStreak={props.onSimulateSevenDayStreak}
+                  onAccelerateTimers={props.onAccelerateTimers}
+                  onResetVaultPin={props.onResetVaultPin}
+                  onSimulateThreeWeekFitness={props.onSimulateThreeWeekFitness}
+                  onSimulateLateNightRisk={props.onSimulateLateNightRisk}
+                  onSeedFourteenDayData={props.onSeedFourteenDayData}
+                  onSeedDemoWardrobe={props.onSeedDemoWardrobe}
+                  onSeedDemoGarage={props.onSeedDemoGarage}
+                  onSeedSevenDayMixedEvents={props.onSeedSevenDayMixedEvents}
+                  onCyclePreviewSeason={props.onCyclePreviewSeason}
+                  onResetOnboarding={props.onResetOnboarding}
+                  authUid={props.authUid}
+                  authUserEmail={props.authUserEmail}
+                  authUserName={props.authUserName}
+                  authLoading={props.authLoading}
+                  cloudSyncBusy={props.cloudSyncBusy}
+                  cloudSyncFeedback={props.cloudSyncFeedback}
+                  onSignInGoogle={props.onSignInGoogle}
+                  onSignOutGoogle={props.onSignOutGoogle}
+                  onCloudPush={props.onCloudPush}
+                  onCloudPull={props.onCloudPull}
+                  onLogToolEvent={props.onLogToolEvent}
+                  onImportBackupState={props.onImportBackupState}
+                  onNavigateTab={setActiveTab}
+                />
+              </Suspense>
             )}
           </motion.div>
         </AnimatePresence>
@@ -1036,11 +1130,11 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
             role="alert"
             aria-live="assertive"
             data-testid="focus-complete-notification-toast"
-            initial={{ opacity: 0, y: -18, scale: 0.97 }}
+            initial={{ opacity: 0, y: 20, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -18, scale: 0.97 }}
+            exit={{ opacity: 0, y: 20, scale: 0.97 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed top-4 inset-x-4 max-w-[400px] mx-auto z-50 liquid-glass-elevated rounded-3xl border border-[#E5B869]/45 p-3.5 space-y-2.5"
+            className="fixed bottom-24 inset-x-4 max-w-[400px] mx-auto z-50 liquid-glass-elevated rounded-3xl border border-[#2DD4BF]/40 p-3.5 space-y-2.5 shadow-[0_12px_36px_rgba(0,0,0,0.45)]"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-start gap-2.5 min-w-0">
@@ -1078,7 +1172,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
                 onChange={(e) => setFocusToastDeliverable(e.target.value)}
                 placeholder="ملخص ما أنجزته (اختياري)..."
                 aria-label="ملخص الإنجاز"
-                className="flex-1 min-w-0 h-11 rounded-xl bg-[#0B0F14] border border-white/[0.1] px-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B] outline-none focus:border-[#2DD4BF]/50"
+                className="flex-1 min-w-0 h-11 rounded-xl bg-[#0B0F14] border border-white/[0.1] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6] outline-none focus:border-[#2DD4BF]/50"
               />
               <button
                 type="button"
@@ -1104,5 +1198,6 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
         )}
       </AnimatePresence>
     </div>
+    </LayoutGroup>
   );
 };

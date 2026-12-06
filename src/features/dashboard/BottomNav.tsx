@@ -14,20 +14,20 @@ const NAV_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'today', label: 'اليوم', icon: Sun },
-  { id: 'performance', label: 'الأداء', icon: Activity },
-  { id: 'shield', label: 'الدرع', icon: Shield },
-  { id: 'wishlist', label: 'الأمنيات', icon: Gift },
+  { id: 'performance', label: 'تقدمي', icon: Activity },
+  { id: 'shield', label: 'الحماية', icon: Shield },
+  { id: 'wishlist', label: 'أهدافي', icon: Gift },
   { id: 'more', label: 'المزيد', icon: MoreHorizontal },
 ];
 
 export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onSelectTab }) => {
   return (
-    <div className="pointer-events-none fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 px-3 pb-[max(env(safe-area-inset-bottom,0px),12px)]">
+    <div className="pointer-events-none fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 px-4 pb-[max(env(safe-area-inset-bottom,0px),14px)]">
       <nav
         aria-label="التنقل الرئيسي"
-        className="pointer-events-auto liquid-glass-dock rounded-[28px] p-1.5"
+        className="pointer-events-auto liquid-glass-dock rounded-[30px] p-2"
       >
-        <div className="grid grid-cols-5 items-center gap-1 h-[56px]">
+        <div className="grid grid-cols-5 items-center gap-1.5 h-[58px]">
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
             const Icon = item.icon;
@@ -54,7 +54,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onSelectTab }) 
                   }`}
                   aria-hidden="true"
                 />
-                <span className="mt-1 text-[10px] font-semibold leading-none">
+                <span className="mt-1 text-[11px] font-semibold leading-none">
                   {item.label}
                 </span>
               </button>

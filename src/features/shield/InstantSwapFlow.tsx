@@ -66,7 +66,7 @@ export const InstantSwapFlow: React.FC<InstantSwapFlowProps> = ({
             type="button"
             onClick={onCancelSwap}
             aria-label="إلغاء"
-            className="h-8 w-8 flex items-center justify-center rounded-lg text-[#64748B] hover:text-[#CBD5E1]"
+            className="h-8 w-8 flex items-center justify-center rounded-lg text-[#8191A6] hover:text-[#CBD5E1]"
           >
             <X className="h-4 w-4" />
           </button>

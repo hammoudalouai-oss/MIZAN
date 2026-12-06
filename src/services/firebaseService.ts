@@ -20,11 +20,13 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { MizanState } from '../types/mizan';
+import { storageService } from './storageService';
 
 export enum OperationType {
   CREATE = 'create',
@@ -198,15 +200,17 @@ export const firebaseService = {
   async saveCloudWorkspace(uid: string, state: MizanState): Promise<void> {
     const { db } = getFirebaseInstances();
     const docPath = `users/${uid}/workspace/mizan`;
+    const sanitizedState = stripUndefinedDeep({
+      ...state,
+      health: {
+        ...state.health,
+        photos: [],
+      },
+    });
+    if (JSON.stringify(sanitizedState).length > 900_000) {
+      throw new Error('حجم بياناتك أكبر من الحد المسموح للمزامنة السحابية (1 ميجابايت).');
+    }
     try {
-      // Exclude oversized inline base64 photos so workspace document remains compact under Firestore 1MB limit
-      const sanitizedState = stripUndefinedDeep({
-        ...state,
-        health: {
-          ...state.health,
-          photos: state.health.photos.slice(-12),
-        },
-      });
       await setDoc(doc(db, 'users', uid, 'workspace', 'mizan'), {
         ownerId: uid,
         schemaVersion: state.version || 6,
@@ -225,7 +229,17 @@ export const firebaseService = {
       const snap = await getDoc(doc(db, 'users', uid, 'workspace', 'mizan'));
       if (!snap.exists()) return null;
       const data = snap.data() as { payload?: MizanState } | undefined;
-      return data?.payload ?? null;
+      const payload = data?.payload;
+      if (!payload) return null;
+      const localPhotos = storageService.peekLocalPhotos();
+      const photos = localPhotos.length > 0 ? localPhotos : payload.health?.photos ?? [];
+      return {
+        ...payload,
+        health: {
+          ...payload.health,
+          photos,
+        },
+      };
     } catch (error) {
       handleFirestoreError(error, OperationType.GET, docPath);
     }
@@ -234,17 +248,26 @@ export const firebaseService = {
   async saveNote(uid: string, note: { id: string; title: string; domain: string; content: string }): Promise<void> {
     const { db } = getFirebaseInstances();
     const docPath = `users/${uid}/notes/${note.id}`;
+    const noteRef = doc(db, 'users', uid, 'notes', note.id);
+    const basePayload = {
+      title: note.title.slice(0, 160),
+      domain: note.domain.slice(0, 32),
+      content: note.content.slice(0, 4000),
+      updatedAt: serverTimestamp(),
+    };
     try {
-      await setDoc(doc(db, 'users', uid, 'notes', note.id), {
-        ownerId: uid,
-        title: note.title.slice(0, 160),
-        domain: note.domain.slice(0, 32),
-        content: note.content.slice(0, 4000),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const existingSnap = await getDoc(noteRef);
+      if (existingSnap.exists()) {
+        await updateDoc(noteRef, basePayload);
+      } else {
+        await setDoc(noteRef, {
+          ownerId: uid,
+          ...basePayload,
+          createdAt: serverTimestamp(),
+        });
+      }
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, docPath);
+      handleFirestoreError(error, OperationType.WRITE, docPath);
     }
   },
 

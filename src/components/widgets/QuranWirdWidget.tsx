@@ -3,6 +3,7 @@ import { BookOpen, Plus } from 'lucide-react';
 import { buildSpacedReviewQueue } from '../../engine/quranEngine';
 import { applySeasonCalibration } from '../../engine/seasonEngine';
 import { hapticsService } from '../../services/hapticsService';
+import { localDateKey } from '../../utils/dateKey';
 import type { MizanState, WidgetId } from '../../types/mizan';
 import { BaseWidgetCard } from './BaseWidgetCard';
 
@@ -25,7 +26,7 @@ export const QuranWirdWidget: React.FC<QuranWirdWidgetProps> = ({
   onLogQuranPages,
   onOpenQuran,
 }) => {
-  const todayKey = now.toISOString().slice(0, 10);
+  const todayKey = localDateKey(now);
   const seasonCal = applySeasonCalibration(state);
   const pagesToday =
     state.quran.lastReadDateKey === todayKey ? state.quran.pagesReadToday : 0;

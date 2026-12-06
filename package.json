@@ -1,7 +1,7 @@
 {
-  "name": "react-example",
+  "name": "mizan-personal-os",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -9,7 +9,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "vitest run",
+    "android:apk": "powershell -ExecutionPolicy Bypass -File scripts/build-android-apk.ps1",
+    "android:adb": "powershell -ExecutionPolicy Bypass -File scripts/build-android-apk.ps1 -InstallAdb"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
@@ -23,16 +26,19 @@
     "dotenv": "^17.2.3",
     "eslint": "^10.16.0",
     "express": "^4.21.2",
+    "filament": "^1.53.4",
     "firebase": "^13.4.0",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "react-is": "^19.3.1",
     "recharts": "^3.11.3",
     "vite": "^8.3.0",
     "ws": "^8.23.1"
   },
   "devDependencies": {
+    "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -41,6 +47,6 @@
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "vitest": "^5.1.2"
   }
 }

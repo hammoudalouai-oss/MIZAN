@@ -218,7 +218,8 @@ function computeSingleDayTimesUTC(
   day: number,
   latitude: number,
   longitude: number,
-  method: CalculationMethodId
+  method: CalculationMethodId,
+  asrMadhhab: 'standard' | 'hanafi' = 'standard'
 ): {
   fajr: Date;
   sunrise: Date;
@@ -249,9 +250,10 @@ function computeSingleDayTimesUTC(
 
   const dhuhrHours = solarNoonUTC + 1 / 60;
 
-  // Shafi'i Asr (shadow factor = 1)
+  // Asr shadow factor: 1 for Shafi'i/Maliki/Hanbali (Jumhur), 2 for Hanafi
+  const asrShadowFactor = asrMadhhab === 'hanafi' ? 2 : 1;
   const sunAsr = sunPosition(jdBase + 0.62);
-  const asrAlt = darctan(1 / (1 + dtan(Math.abs(latitude - sunAsr.declination))));
+  const asrAlt = darctan(1 / (asrShadowFactor + dtan(Math.abs(latitude - sunAsr.declination))));
   const asrCos =
     (dsin(asrAlt) - dsin(latitude) * dsin(sunAsr.declination)) /
     (dcos(latitude) * dcos(sunAsr.declination));
@@ -280,6 +282,23 @@ function computeSingleDayTimesUTC(
     maghrib: toDate(maghribHours),
     isha: toDate(ishaHours),
   };
+}
+
+export function getHijriFastingNote(date: Date = new Date()): string | null {
+  try {
+    const weekday = date.getDay(); // 1 = Monday, 4 = Thursday
+    const hijriDayStr = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', {
+      day: 'numeric',
+    }).format(date);
+    const hijriDay = Number.parseInt(hijriDayStr.replace(/\D/g, ''), 10);
+    const notes: string[] = [];
+    if (weekday === 1) notes.push('الإثنين');
+    if (weekday === 4) notes.push('الخميس');
+    if (hijriDay >= 13 && hijriDay <= 15) notes.push(`الأيام البيض (${hijriDay} هـ)`);
+    return notes.length > 0 ? `سنة صيام: ${notes.join(' · ')}` : null;
+  } catch {
+    return null;
+  }
 }
 
 export function getLocationTimeZone(location: PrayerLocation): string | undefined {
@@ -321,7 +340,8 @@ export function calculatePrayerSchedule(
     d,
     location.latitude,
     location.longitude,
-    location.method
+    location.method,
+    location.asrMadhhab ?? 'standard'
   );
 
   const tomorrowDate = new Date(Date.UTC(y, m - 1, d + 1, 12, 0, 0));
@@ -331,7 +351,8 @@ export function calculatePrayerSchedule(
     tomorrowDate.getUTCDate(),
     location.latitude,
     location.longitude,
-    location.method
+    location.method,
+    location.asrMadhhab ?? 'standard'
   );
 
   return {

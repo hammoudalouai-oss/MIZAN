@@ -9,6 +9,7 @@ import type {
   WorkoutSplitId,
 } from '../types/mizan';
 import { createEventId } from './pointsEngine';
+import { localDateKey } from '../utils/dateKey';
 
 export const MUSCLE_LABELS: Record<MuscleGroupId, string> = {
   chest: 'الصدر',
@@ -73,7 +74,7 @@ export function calculateMuscleRecovery(
   now: Date = new Date()
 ): Record<MuscleGroupId, MuscleRecoveryStatus> {
   const nowMs = now.getTime();
-  const todayKey = now.toISOString().slice(0, 10);
+  const todayKey = localDateKey(now);
 
   // Latest sleep hours (default 7h if unlogged)
   const sortedSleep = [...sleepLogs].sort((a, b) =>
@@ -190,7 +191,8 @@ const GEAR_CATALOG: GearCatalogEntry[] = [
 export function autoUnlockGear(
   workouts: WorkoutLog[],
   alreadyUnlockedIds: string[],
-  existingWishlist: WishlistItem[]
+  existingWishlist: WishlistItem[],
+  currency: string = 'ر.س'
 ): {
   newlyUnlockedIds: string[];
   unlockedCatalogEntries: GearCatalogEntry[];
@@ -238,7 +240,7 @@ export function autoUnlockGear(
         id: createEventId('wish_gear'),
         name: gear.name,
         price: gear.price,
-        currency: 'ر.س',
+        currency,
         targetPoints: 0, // Unlocked directly via training consistency
         tier: 2,
         unlockedAt: nowIso,
@@ -254,7 +256,7 @@ export function autoUnlockGear(
   };
 }
 
-function inferMuscleFromExerciseName(name: string): MuscleGroupId {
+export function inferMuscleFromExerciseName(name: string): MuscleGroupId {
   const lower = name.toLowerCase();
   if (/bench|chest|push|fly|dip|صدر|ضغط/.test(lower)) return 'chest';
   if (/row|pull|deadlift|lat|chin|سحب|ظهر/.test(lower)) return 'back';
@@ -302,7 +304,7 @@ export function parseWorkoutCsv(csvText: string): WorkoutLog[] {
     const rawDate =
       dateIdx >= 0 && cols[dateIdx]
         ? cols[dateIdx].slice(0, 10)
-        : new Date().toISOString().slice(0, 10);
+        : localDateKey();
 
     const exName =
       (exIdx >= 0 ? cols[exIdx] : cols[1]) || 'تمرين مستورد';

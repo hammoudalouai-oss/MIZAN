@@ -1,0 +1,21 @@
+{
+  "name": "مِيزَان — MIZAN",
+  "short_name": "ميزان",
+  "description": "نظام شخصي هادئ لترتيب حياتك، طاقتك، وأهدافك بوضوح واتزان.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#0B0F14",
+  "background_color": "#070A0E",
+  "icons": [
+    {
+      "src": "/icons/mizan-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

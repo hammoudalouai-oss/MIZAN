@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { BarChart3, Dumbbell, Target } from 'lucide-react';
 import type { WeeklyHealthHabitPoint } from '../../engine/clarityEngine';
 import type { WeeklyFocusEfficiency } from '../../engine/focusEngine';
@@ -74,9 +75,9 @@ export const PerformanceView: React.FC<PerformanceViewProps> = (props) => {
   };
 
   return (
-    <div className="space-y-5 pb-4">
-      <header className="pt-1 space-y-3">
-        <div>
+    <div className="space-y-8 pb-8">
+      <header className="pt-2 space-y-4">
+        <div className="space-y-1">
           <h1 className="text-xl font-semibold tracking-tight text-[#F8FAFC]">
             الأداء والبصيرة
           </h1>
@@ -86,21 +87,28 @@ export const PerformanceView: React.FC<PerformanceViewProps> = (props) => {
         </div>
 
         {/* Liquid Glass 3-Segment Top Switcher */}
-        <div className="liquid-glass-pill grid grid-cols-3 gap-1 p-1.5 rounded-2xl">
+        <div className="liquid-glass-pill grid grid-cols-3 gap-1.5 p-2 rounded-2xl">
           <button
             type="button"
             onClick={() => {
               hapticsService.selection();
               setSegment('body');
             }}
-            className={`min-h-[44px] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+            className={`relative min-h-[44px] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
               segment === 'body'
-                ? 'liquid-glass-active text-[#2DD4BF]'
+                ? 'text-[#2DD4BF]'
                 : 'text-[#94A3B8] hover:text-[#CBD5E1]'
             }`}
           >
-            <Dumbbell className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>الجسد</span>
+            {segment === 'body' && (
+              <motion.span
+                layoutId="performance-segment-pill"
+                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                className="absolute inset-0 rounded-xl liquid-glass-active"
+              />
+            )}
+            <Dumbbell className="relative z-10 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="relative z-10">الجسد</span>
           </button>
 
           <button
@@ -109,14 +117,21 @@ export const PerformanceView: React.FC<PerformanceViewProps> = (props) => {
               hapticsService.selection();
               setSegment('focus');
             }}
-            className={`min-h-[44px] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+            className={`relative min-h-[44px] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
               segment === 'focus'
-                ? 'liquid-glass-active text-[#E5B869]'
+                ? 'text-[#E5B869]'
                 : 'text-[#94A3B8] hover:text-[#CBD5E1]'
             }`}
           >
-            <Target className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>التركيز</span>
+            {segment === 'focus' && (
+              <motion.span
+                layoutId="performance-segment-pill"
+                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                className="absolute inset-0 rounded-xl liquid-glass-active"
+              />
+            )}
+            <Target className="relative z-10 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="relative z-10">التركيز</span>
           </button>
 
           <button
@@ -126,18 +141,33 @@ export const PerformanceView: React.FC<PerformanceViewProps> = (props) => {
               hapticsService.selection();
               setSegment('insights');
             }}
-            className={`min-h-[44px] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+            className={`relative min-h-[44px] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
               segment === 'insights'
-                ? 'liquid-glass-active text-[#2DD4BF]'
+                ? 'text-[#2DD4BF]'
                 : 'text-[#94A3B8] hover:text-[#CBD5E1]'
             }`}
           >
-            <BarChart3 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>البصيرة</span>
+            {segment === 'insights' && (
+              <motion.span
+                layoutId="performance-segment-pill"
+                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                className="absolute inset-0 rounded-xl liquid-glass-active"
+              />
+            )}
+            <BarChart3 className="relative z-10 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="relative z-10">البصيرة</span>
           </button>
         </div>
       </header>
 
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={segment}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+        >
       {segment === 'body' && (
         <BodyLabView
           body={props.body}
@@ -182,6 +212,8 @@ export const PerformanceView: React.FC<PerformanceViewProps> = (props) => {
           onRefreshWeeklyDiagnosis={props.onRefreshWeeklyDiagnosis}
         />
       )}
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 };

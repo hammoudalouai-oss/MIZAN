@@ -109,11 +109,12 @@ export const FinanceWishlistView: React.FC<FinanceWishlistViewProps> = ({
     0,
     finance.availableBalance - finance.emergencyReserve
   );
+  const activeCurrency = wishlist[0]?.currency || 'ر.س';
 
   return (
-    <div className="space-y-5 pb-6">
-      <header className="pt-1 flex items-center justify-between gap-2">
-        <div>
+    <div className="space-y-8 pb-8">
+      <header className="pt-2 flex items-center justify-between gap-3">
+        <div className="space-y-1">
           <h1 className="text-xl font-semibold tracking-tight text-[#F8FAFC]">
             المال والأمنيات
           </h1>
@@ -158,7 +159,7 @@ export const FinanceWishlistView: React.FC<FinanceWishlistViewProps> = ({
                 type="button"
                 onClick={() => setGateOpen(false)}
                 aria-label="إغلاق بوابة الشراء"
-                className="h-8 w-8 flex items-center justify-center rounded-lg text-[#64748B]"
+                className="h-8 w-8 flex items-center justify-center rounded-lg text-[#8191A6]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -183,17 +184,22 @@ export const FinanceWishlistView: React.FC<FinanceWishlistViewProps> = ({
                 }}
                 className="col-span-3 h-11 rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] outline-none focus:border-[#E5B869]/55"
               />
-              <input
-                type="number"
-                inputMode="decimal"
-                placeholder="السعر"
-                value={gatePrice}
-                onChange={(e) => {
-                  setGatePrice(e.target.value);
-                  setGateSubmitted(false);
-                }}
-                className="col-span-2 h-11 rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] tabular-nums outline-none focus:border-[#E5B869]/55"
-              />
+              <div className="col-span-2 relative">
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  placeholder="السعر"
+                  value={gatePrice}
+                  onChange={(e) => {
+                    setGatePrice(e.target.value);
+                    setGateSubmitted(false);
+                  }}
+                  className="w-full h-11 rounded-xl bg-[#0B0F14] border border-white/[0.08] pr-3 pl-10 text-xs text-[#F8FAFC] tabular-nums outline-none focus:border-[#E5B869]/55"
+                />
+                <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] text-[#94A3B8]">
+                  {activeCurrency}
+                </span>
+              </div>
               <button
                 type="submit"
                 className="col-span-5 h-11 rounded-xl bg-white/[0.08] hover:bg-white/[0.12] text-xs font-semibold text-[#F8FAFC] transition-all"
@@ -232,6 +238,30 @@ export const FinanceWishlistView: React.FC<FinanceWishlistViewProps> = ({
                 <p className="text-xs leading-relaxed text-[#CBD5E1]">
                   {gateVerdict.explanation}
                 </p>
+
+                {/* #4 Price Anchoring & Positive Loss-Aversion Reframe */}
+                <div className="rounded-xl bg-[#0B0F14]/65 border border-white/[0.07] px-3 py-2 text-[11px] text-[#94A3B8] flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                  <span>
+                    نسبة من احتياطي الطوارئ:{' '}
+                    <strong className="text-[#E5B869]">
+                      {Math.round(
+                        (Number(gatePrice) / Math.max(1, finance.emergencyReserve)) * 100
+                      )}
+                      %
+                    </strong>
+                  </span>
+                  <span>
+                    المحفوظ في التبريد:{' '}
+                    <strong className="text-[#2DD4BF]">
+                      {formatCurrencySAR(
+                        finance.coolingVault
+                          .filter((c) => c.status === 'kept_blessing')
+                          .reduce((s, c) => s + c.price, 0),
+                        activeCurrency
+                      )}
+                    </strong>
+                  </span>
+                </div>
 
                 <div className="flex flex-wrap gap-2 pt-1">
                   {gateVerdict.allowDirectBuy && (
@@ -304,19 +334,19 @@ export const FinanceWishlistView: React.FC<FinanceWishlistViewProps> = ({
 
         <div className="grid grid-cols-3 gap-2 pt-1 border-t border-white/[0.06] text-right">
           <div>
-            <p className="text-[11px] text-[#64748B]">خط الطوارئ</p>
+            <p className="text-[11px] text-[#8191A6]">خط الطوارئ</p>
             <p className="text-xs font-semibold text-[#E5B869] tabular-nums mt-0.5">
               {formatCurrencySAR(finance.emergencyReserve)}
             </p>
           </div>
           <div>
-            <p className="text-[11px] text-[#64748B]">الفائض الحر</p>
+            <p className="text-[11px] text-[#8191A6]">الفائض الحر</p>
             <p className="text-xs font-semibold text-[#2DD4BF] tabular-nums mt-0.5">
               {formatCurrencySAR(surplusAboveReserve)}
             </p>
           </div>
           <div>
-            <p className="text-[11px] text-[#64748B]">ساعة الجهد</p>
+            <p className="text-[11px] text-[#8191A6]">ساعة الجهد</p>
             <p className="text-xs font-semibold text-[#CBD5E1] tabular-nums mt-0.5">
               {formatCurrencySAR(finance.hourlyEffortValue)}
             </p>
@@ -534,7 +564,7 @@ export const FinanceWishlistView: React.FC<FinanceWishlistViewProps> = ({
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-sm font-semibold text-[#F8FAFC]">قائمة الأولويات الثلاثية</h2>
-            <p className="text-[11px] text-[#64748B]">
+            <p className="text-[11px] text-[#8191A6]">
               يُربط كل هدف بساعات جهدك ونقاط التزامك
             </p>
           </div>
@@ -586,7 +616,7 @@ export const FinanceWishlistView: React.FC<FinanceWishlistViewProps> = ({
                         }`}
                       >
                         <p className="text-xs font-semibold text-[#F8FAFC]">{meta.title}</p>
-                        <p className="text-[10.5px] text-[#94A3B8] mt-0.5">{meta.ruleSummary}</p>
+                        <p className="text-[11px] text-[#94A3B8] mt-0.5">{meta.ruleSummary}</p>
                       </button>
                     );
                   })}
@@ -669,7 +699,7 @@ export const FinanceWishlistView: React.FC<FinanceWishlistViewProps> = ({
                         className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border transition-all ${
                           evalResult.isUnlocked
                             ? 'bg-[#E5B869]/20 border-[#E5B869]/60 text-[#E5B869] shadow-[0_0_16px_rgba(229,184,105,0.3)]'
-                            : 'bg-white/[0.04] border-white/[0.08] text-[#64748B]'
+                            : 'bg-white/[0.04] border-white/[0.08] text-[#8191A6]'
                         }`}
                       >
                         {evalResult.isUnlocked ? (
@@ -747,7 +777,7 @@ export const FinanceWishlistView: React.FC<FinanceWishlistViewProps> = ({
               <Award className="h-4.5 w-4.5 text-[#E5B869]" aria-hidden="true" />
               <h3 className="text-sm font-semibold text-[#F8FAFC]">مكافآت مكتسبة</h3>
             </div>
-            <span className="text-xs text-[#64748B] tabular-nums">
+            <span className="text-xs text-[#8191A6] tabular-nums">
               {finance.acquiredItems.length}
             </span>
           </div>

@@ -7,10 +7,26 @@ import {
   Droplets,
   Dumbbell,
   Footprints,
+  KeyRound,
+  Loader2,
   Moon,
   Plus,
+  RefreshCw,
+  Sparkles,
   Upload,
 } from 'lucide-react';
+import {
+  MIZAN_ECOSYSTEM_APPS,
+  decodeEcosystemEvent,
+} from '../../ecosystem/mizanBridge';
+import {
+  LYFTA_MCP_URL,
+  loadLyftaToken,
+  runLyftaMcp,
+  saveLyftaToken,
+  type LyftaMcpMode,
+  type LyftaMcpResponse,
+} from '../../services/lyftaMcpService';
 import {
   MUSCLE_LABELS,
   WORKOUT_RATING_OPTIONS,
@@ -19,6 +35,7 @@ import {
   parseWorkoutCsv,
 } from '../../engine/bodyEngine';
 import { hapticsService } from '../../services/hapticsService';
+import { localDateKey } from '../../utils/dateKey';
 import type {
   BodyState,
   ExerciseSetEntry,
@@ -27,7 +44,7 @@ import type {
   WorkoutRating,
   WorkoutSplitId,
 } from '../../types/mizan';
-import { MuscleRecoverySvg } from './MuscleRecoverySvg';
+import { FilamentAnatomy3D } from '../../components/filament/FilamentAnatomy3D';
 
 interface BodyLabViewProps {
   body: BodyState;
@@ -88,7 +105,15 @@ export const BodyLabView: React.FC<BodyLabViewProps> = ({
   const [csvFeedback, setCsvFeedback] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const todayKey = new Date().toISOString().slice(0, 10);
+  // Lyfta MCP State
+  const [lyftaToken, setLyftaToken] = useState<string>(() => loadLyftaToken());
+  const [showLyftaToken, setShowLyftaToken] = useState(false);
+  const [lyftaPrompt, setLyftaPrompt] = useState('');
+  const [lyftaBusy, setLyftaBusy] = useState(false);
+  const [lyftaError, setLyftaError] = useState<string | null>(null);
+  const [lyftaResult, setLyftaResult] = useState<LyftaMcpResponse | null>(null);
+
+  const todayKey = localDateKey();
   const todaySleep = body.sleepLogs.find((s) => s.dateKey === todayKey)?.hours;
   const todayHydrated = body.hydrationLogs.some(
     (h) => h.dateKey === todayKey && h.completed
@@ -164,6 +189,51 @@ export const BodyLabView: React.FC<BodyLabViewProps> = ({
     };
     reader.readAsText(file);
     e.target.value = '';
+  };
+
+  const buildRecoverySummary = () => {
+    const ready = ALL_MUSCLES.filter((m) => recoveryMap[m].recoveryPercent >= 75).map(
+      (m) => `${MUSCLE_LABELS[m]} (${recoveryMap[m].recoveryPercent}%)`
+    );
+    const fatigued = ALL_MUSCLES.filter((m) => recoveryMap[m].recoveryPercent < 75).map(
+      (m) => `${MUSCLE_LABELS[m]} (${recoveryMap[m].recoveryPercent}%)`
+    );
+    return [
+      `عضلات جاهزة للتمرين: ${ready.join('، ') || 'لا يوجد'}`,
+      `عضلات قيد الاستشفاء: ${fatigued.join('، ') || 'لا يوجد'}`,
+      `نوم اليوم: ${todaySleep !== undefined ? `${todaySleep} ساعات` : 'غير مسجل'}`,
+      `الترطيب اليوم: ${todayHydrated ? 'مكتمل (2.5 لتر)' : 'غير مكتمل'}`,
+    ].join('\n');
+  };
+
+  const handleRunLyfta = async (mode: LyftaMcpMode) => {
+    if (lyftaBusy) return;
+    if (mode === 'ask_coach' && !lyftaPrompt.trim()) return;
+    hapticsService.medium();
+    setLyftaBusy(true);
+    setLyftaError(null);
+
+    try {
+      const res = await runLyftaMcp({
+        mode,
+        prompt: lyftaPrompt.trim() || undefined,
+        authToken: lyftaToken.trim() || undefined,
+        recoverySummary: buildRecoverySummary(),
+      });
+      setLyftaResult(res);
+      if (mode === 'sync_workouts' && res.workouts.length > 0) {
+        onImportWorkouts(res.workouts);
+        setCsvFeedback(`تمت مزامنة ${res.workouts.length} جلسة تمرين من Lyfta MCP بنجاح.`);
+      }
+      if (mode === 'ask_coach') {
+        setLyftaPrompt('');
+      }
+      hapticsService.success();
+    } catch (err) {
+      setLyftaError(err instanceof Error ? err.message : 'تعذر الاتصال بخادم Lyfta MCP.');
+    } finally {
+      setLyftaBusy(false);
+    }
   };
 
   const realSessionCount = body.workouts.filter(
@@ -259,6 +329,26 @@ export const BodyLabView: React.FC<BodyLabViewProps> = ({
             {todayHydrated ? 'مكتمل ✓' : '+30 نقطة'}
           </span>
         </button>
+
+        {(() => {
+          const todayNut = (body.nutritionLogs ?? []).find((n) => n.dateKey === todayKey);
+          const lastSleepHours = body.sleepLogs[0]?.hours;
+          return (
+            <div className="space-y-2 pt-1">
+              {todayNut && (
+                <div className="rounded-xl bg-[#0B0F14]/70 border border-white/[0.06] px-3 py-2 flex items-center justify-between text-[11px] text-[#CBD5E1] tabular-nums">
+                  <span>ماء اليوم: {todayNut.waterLiters} لتر</span>
+                  <span>بروتين اليوم: {todayNut.proteinGrams} غ</span>
+                </div>
+              )}
+              {typeof lastSleepHours === 'number' && lastSleepHours < 6 && (
+                <p className="rounded-xl bg-[#E5B869]/10 border border-[#E5B869]/25 px-3 py-2 text-[11px] text-[#E5B869]">
+                  نومك الأخير ({lastSleepHours} س) أقل من 6 ساعات — يُفضّل تمرين استشفاء خفيف اليوم.
+                </p>
+              )}
+            </div>
+          );
+        })()}
       </section>
 
       {/* Interactive SVG Muscle Recovery Map */}
@@ -266,7 +356,7 @@ export const BodyLabView: React.FC<BodyLabViewProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold text-[#F8FAFC]">خريطة الاستشفاء العضلي</h2>
-            <p className="text-[11px] text-[#64748B]">اضغط على أي عضلة لمعرفة جاهزيتها</p>
+            <p className="text-[11px] text-[#8191A6]">اضغط على أي عضلة لمعرفة جاهزيتها</p>
           </div>
 
           <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0B0F14] border border-white/[0.06]">
@@ -286,7 +376,7 @@ export const BodyLabView: React.FC<BodyLabViewProps> = ({
                 className={`px-3 py-1.5 rounded-lg text-[11px] font-medium transition-all ${
                   svgView === side
                     ? 'bg-[#131A22] text-[#E5B869]'
-                    : 'text-[#64748B] hover:text-[#CBD5E1]'
+                    : 'text-[#8191A6] hover:text-[#CBD5E1]'
                 }`}
               >
                 {side === 'front' ? 'الأمام' : 'الخلف'}
@@ -295,11 +385,18 @@ export const BodyLabView: React.FC<BodyLabViewProps> = ({
           </div>
         </div>
 
-        <MuscleRecoverySvg
-          view={svgView}
-          recoveryMap={recoveryMap}
+        <FilamentAnatomy3D
+          mode="recovery"
+          recoveryPercents={{
+            chest: recoveryMap.chest.recoveryPercent,
+            back: recoveryMap.back.recoveryPercent,
+            shoulders: recoveryMap.shoulders.recoveryPercent,
+            arms: recoveryMap.arms.recoveryPercent,
+            legs: recoveryMap.legs.recoveryPercent,
+            core: recoveryMap.core.recoveryPercent,
+          }}
           selectedMuscle={selectedMuscle}
-          onSelectMuscle={setSelectedMuscle}
+          heightClass="h-64"
         />
 
         {/* Quick Muscle Pills Row */}
@@ -323,9 +420,9 @@ export const BodyLabView: React.FC<BodyLabViewProps> = ({
                     : 'bg-white/[0.03] border border-white/[0.05]'
                 }`}
               >
-                <p className="text-[10px] text-[#CBD5E1] truncate">{MUSCLE_LABELS[m]}</p>
+                <p className="text-[11px] text-[#CBD5E1] truncate">{MUSCLE_LABELS[m]}</p>
                 <p
-                  className={`text-[10.5px] font-semibold tabular-nums ${
+                  className={`text-[11px] font-semibold tabular-nums ${
                     pct >= 85
                       ? 'text-[#2DD4BF]'
                       : pct >= 45
@@ -375,7 +472,7 @@ export const BodyLabView: React.FC<BodyLabViewProps> = ({
             <Dumbbell className="h-4.5 w-4.5 text-[#E5B869]" aria-hidden="true" />
             <h2 className="text-sm font-semibold text-[#F8FAFC]">تسجيل التمرين السريع</h2>
           </div>
-          <span className="text-[11px] text-[#64748B] tabular-nums">
+          <span className="text-[11px] text-[#8191A6] tabular-nums">
             {realSessionCount} جلسة مسجلة
           </span>
         </div>
@@ -403,7 +500,7 @@ export const BodyLabView: React.FC<BodyLabViewProps> = ({
 
         {/* Customizable Muscle Selection */}
         <div className="space-y-1.5">
-          <p className="text-[11px] text-[#64748B]">العضلات المستهدفة (قابلة للتخصيص)</p>
+          <p className="text-[11px] text-[#8191A6]">العضلات المستهدفة (قابلة للتخصيص)</p>
           <div className="flex flex-wrap gap-1.5">
             {ALL_MUSCLES.map((m) => {
               const active = selectedMuscles.includes(m);
@@ -415,7 +512,7 @@ export const BodyLabView: React.FC<BodyLabViewProps> = ({
                   className={`h-8 px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-all ${
                     active
                       ? 'bg-[#2DD4BF]/18 border border-[#2DD4BF]/50 text-[#F8FAFC]'
-                      : 'bg-white/[0.03] border border-white/[0.06] text-[#64748B]'
+                      : 'bg-white/[0.03] border border-white/[0.06] text-[#8191A6]'
                   }`}
                 >
                   {active && <Check className="h-3 w-3 text-[#2DD4BF]" aria-hidden="true" />}
@@ -498,7 +595,7 @@ export const BodyLabView: React.FC<BodyLabViewProps> = ({
               <span className="text-[11.5px] font-semibold text-[#F8FAFC] leading-tight">
                 {opt.label}
               </span>
-              <span className="text-[10.5px] text-[#E5B869] tabular-nums mt-1">
+              <span className="text-[11px] text-[#E5B869] tabular-nums mt-1">
                 +{opt.points} نقطة
               </span>
             </button>
@@ -538,7 +635,7 @@ export const BodyLabView: React.FC<BodyLabViewProps> = ({
         {/* Recent Workouts Mini History */}
         {body.workouts.length > 0 && (
           <div className="pt-2 border-t border-white/[0.06] space-y-2">
-            <p className="text-[11px] text-[#64748B]">آخر الجلسات</p>
+            <p className="text-[11px] text-[#8191A6]">آخر الجلسات</p>
             {body.workouts.slice(0, 3).map((w) => (
               <div
                 key={w.id}
@@ -557,6 +654,187 @@ export const BodyLabView: React.FC<BodyLabViewProps> = ({
             ))}
           </div>
         )}
+      </section>
+
+      {/* 3. Lyfta MCP Fitness Coach & Live Sync */}
+      <section className="mizan-card rounded-3xl p-5 space-y-4 border border-[#2DD4BF]/25">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-[#2DD4BF] shrink-0" aria-hidden="true" />
+              <h2 className="text-sm font-semibold text-[#F8FAFC] truncate">
+                مدرب Lyfta MCP الذكي
+              </h2>
+            </div>
+            <p dir="ltr" className="text-[11px] text-[#8191A6] truncate mt-0.5 text-right">
+              {LYFTA_MCP_URL}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              hapticsService.selection();
+              setShowLyftaToken((v) => !v);
+            }}
+            className="min-h-[36px] px-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] text-[11px] text-[#CBD5E1] flex items-center gap-1 shrink-0"
+          >
+            <KeyRound className="h-3.5 w-3.5 text-[#E5B869]" aria-hidden="true" />
+            <span>{lyftaToken ? 'المفتاح محفوظ' : 'مفتاح Lyfta'}</span>
+          </button>
+        </div>
+
+        <AnimatePresence>
+          {showLyftaToken && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              className="overflow-hidden"
+            >
+              <input
+                type="password"
+                dir="ltr"
+                value={lyftaToken}
+                onChange={(e) => {
+                  setLyftaToken(e.target.value);
+                  saveLyftaToken(e.target.value);
+                }}
+                placeholder="Lyfta Bearer / API Token (اختياري إذا كان مضبوطاً في الخادم)"
+                className="w-full h-11 rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6] outline-none focus:border-[#2DD4BF]/50"
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={lyftaBusy}
+            onClick={() => void handleRunLyfta('recommend_workout')}
+            className="min-h-[44px] rounded-2xl bg-[#2DD4BF] text-[#0B0F14] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-45 active:scale-95 transition-all"
+          >
+            <Dumbbell className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>تمرين حسب الاستشفاء</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={lyftaBusy}
+            onClick={() => void handleRunLyfta('sync_workouts')}
+            className="min-h-[44px] rounded-2xl bg-white/[0.05] border border-white/[0.1] text-xs font-semibold text-[#F8FAFC] flex items-center justify-center gap-1.5 disabled:opacity-45 active:scale-95 transition-all"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 text-[#E5B869] shrink-0 ${lyftaBusy ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            <span>مزامنة من Lyfta</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            value={lyftaPrompt}
+            onChange={(e) => setLyftaPrompt(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void handleRunLyfta('ask_coach');
+              }
+            }}
+            placeholder="اسأل Lyfta MCP: بدائل للصدر، خطة 3 أيام، تحليل أوزاني..."
+            className="flex-1 h-11 rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6] outline-none focus:border-[#2DD4BF]/50"
+          />
+          <button
+            type="button"
+            disabled={lyftaBusy || !lyftaPrompt.trim()}
+            onClick={() => void handleRunLyfta('ask_coach')}
+            className="h-11 px-4 rounded-xl bg-[#E5B869] text-[#0B0F14] text-xs font-semibold flex items-center justify-center shrink-0 disabled:opacity-40 active:scale-95 transition-all"
+          >
+            {lyftaBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'إرسال'}
+          </button>
+        </div>
+
+        {lyftaBusy && (
+          <div className="rounded-2xl bg-[#0B0F14]/75 border border-[#2DD4BF]/25 p-3.5 space-y-2 animate-pulse">
+            <div className="h-3 w-32 rounded-full bg-[#2DD4BF]/20" />
+            <div className="h-2.5 w-3/4 rounded-full bg-white/[0.08]" />
+          </div>
+        )}
+
+        {lyftaError && (
+          <p className="text-xs text-[#F59E0B] bg-[#D97706]/10 border border-[#D97706]/30 rounded-xl p-3">
+            {lyftaError}
+          </p>
+        )}
+
+        {!lyftaBusy && lyftaResult && (
+          <div className="rounded-2xl bg-[#0B0F14]/80 border border-white/[0.07] p-3.5 space-y-2">
+            {lyftaResult.steps.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {lyftaResult.steps.slice(0, 4).map((st, idx) => (
+                  <span
+                    key={`${st.type}-${idx}`}
+                    className="rounded-lg bg-[#2DD4BF]/12 border border-[#2DD4BF]/30 px-2 py-0.5 text-[10px] text-[#2DD4BF]"
+                  >
+                    {st.type === 'mcp_call' ? `MCP: ${st.detail.split('(')[0]}` : 'MCP Result'}
+                  </span>
+                ))}
+              </div>
+            )}
+            <p className="text-xs leading-relaxed text-[#E2E8F0] whitespace-pre-wrap">
+              {lyftaResult.output}
+            </p>
+          </div>
+        )}
+      </section>
+
+      {/* 4. MIZAN Ecosystem Companion: عَزْم (AZM) */}
+      <section className="mizan-card rounded-3xl p-5 space-y-3 border border-[#E5B869]/25">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-[#E5B869]">
+              منظومة مِيزَان · تطبيق مستقل
+            </p>
+            <h2 className="text-sm font-semibold text-[#F8FAFC] mt-0.5">
+              {MIZAN_ECOSYSTEM_APPS.azm.arabicName} ({MIZAN_ECOSYSTEM_APPS.azm.latinName})
+            </h2>
+            <p className="text-[11px] text-[#94A3B8] mt-0.5">
+              {MIZAN_ECOSYSTEM_APPS.azm.tagline}
+            </p>
+          </div>
+          <a
+            href={`${MIZAN_ECOSYSTEM_APPS.azm.scheme}open`}
+            onClick={() => hapticsService.light()}
+            className="min-h-[42px] px-4 rounded-2xl bg-[#E5B869] text-[#0B0F14] text-xs font-semibold flex items-center justify-center shrink-0 active:scale-95 transition-all"
+          >
+            فتح عَزْم
+          </a>
+        </div>
+
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              const clip = await navigator.clipboard.readText();
+              const decoded = decodeEcosystemEvent(clip.trim());
+              if (decoded?.workouts && decoded.workouts.length > 0) {
+                hapticsService.success();
+                onImportWorkouts(decoded.workouts);
+                setCsvFeedback(
+                  `تم استلام ${decoded.workouts.length} جلسة تمرين من تطبيق عَزْم.`
+                );
+              } else {
+                setCsvFeedback('انسخ رمز المزامنة من تطبيق عَزْم أولاً ثم اضغط هنا.');
+              }
+            } catch {
+              setCsvFeedback('تعذر قراءة الحافظة — استخدم رابط المزامنة المباشر من داخل عَزْم.');
+            }
+          }}
+          className="w-full min-h-[40px] rounded-xl bg-white/[0.04] border border-white/[0.08] text-[11px] font-medium text-[#CBD5E1] hover:border-[#E5B869]/40 transition-colors"
+        >
+          استلام آخر تمرين من عَزْم (عبر الحافظة)
+        </button>
       </section>
     </div>
   );

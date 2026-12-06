@@ -17,6 +17,7 @@ import {
 } from '../../engine/quranEngine';
 import { SEASON_PROFILES } from '../../engine/seasonEngine';
 import { hapticsService } from '../../services/hapticsService';
+import { localDateKey } from '../../utils/dateKey';
 import type {
   QuranEaseRating,
   QuranState,
@@ -61,7 +62,7 @@ export const QuranHifzView: React.FC<QuranHifzViewProps> = ({
   const [newUnitSurahId, setNewUnitSurahId] = useState<number>(67);
   const [newAyahRange, setNewAyahRange] = useState('الآيات 1–10');
 
-  const todayKey = new Date().toISOString().slice(0, 10);
+  const todayKey = localDateKey();
   const effectivePagesToday =
     quran.lastReadDateKey === todayKey ? quran.pagesReadToday : 0;
   const targetPages = Math.max(1, quran.dailyPagesTarget);
@@ -320,7 +321,7 @@ export const QuranHifzView: React.FC<QuranHifzViewProps> = ({
                       {unit.ayahRange} · دورة كل {unit.intervalDays} يوم
                     </p>
                   </div>
-                  <span className="rounded-lg bg-[#E5B869]/12 px-2 py-1 text-[10.5px] font-medium text-[#E5B869]">
+                  <span className="rounded-lg bg-[#E5B869]/12 px-2 py-1 text-[11px] font-medium text-[#E5B869]">
                     مستحقة اليوم
                   </span>
                 </div>
@@ -369,7 +370,7 @@ export const QuranHifzView: React.FC<QuranHifzViewProps> = ({
         {/* Upcoming Queue Preview */}
         {queue.upcoming.length > 0 && (
           <div className="pt-2 border-t border-white/[0.06] space-y-2">
-            <p className="text-[11px] text-[#64748B]">المجدولة لاحقاً</p>
+            <p className="text-[11px] text-[#8191A6]">المجدولة لاحقاً</p>
             {queue.upcoming.slice(0, 3).map((u) => {
               const daysLeft = Math.max(
                 1,
@@ -385,7 +386,7 @@ export const QuranHifzView: React.FC<QuranHifzViewProps> = ({
                   <span className="truncate">
                     {u.surahName} ({u.ayahRange})
                   </span>
-                  <span className="text-[11px] text-[#64748B] tabular-nums shrink-0">
+                  <span className="text-[11px] text-[#8191A6] tabular-nums shrink-0">
                     بعد {daysLeft} يوم · تكرار {u.intervalDays}د
                   </span>
                 </div>

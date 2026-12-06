@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { isoToLocalDateKey, localDateKey } from './utils/dateKey';
 import {
   WORKOUT_RATING_OPTIONS,
   autoUnlockGear,
@@ -12,7 +13,7 @@ import {
 import { createDemoGarageState } from './engine/garageEngine';
 import { SYMPTOM_META, evaluateHabitEscalation } from './engine/healthEngine';
 import { generateStarterAnchorsForMode } from './engine/onboardingClassifier';
-import { createEventId, createLifeEvent } from './engine/pointsEngine';
+import { createEventId, createLifeEvent, getPreferredCurrency } from './engine/pointsEngine';
 import {
   PRAYER_LABELS,
   getCheckInReward,
@@ -36,9 +37,19 @@ import {
 } from './engine/weeklyDiagnosisEngine';
 import { MAX_PINNED_WIDGETS } from './engine/widgetRegistry';
 import { getDefaultTargetPointsForTier } from './engine/wishlistEngine';
-import { DashboardShell } from './features/dashboard/DashboardShell';
-import { OnboardingFlow } from './features/onboarding/OnboardingFlow';
+import { ViewFallback } from './components/ViewFallback';
 import { firebaseService } from './services/firebaseService';
+
+const DashboardShell = lazy(() =>
+  import('./features/dashboard/DashboardShell').then((m) => ({
+    default: m.DashboardShell,
+  }))
+);
+const OnboardingFlow = lazy(() =>
+  import('./features/onboarding/OnboardingFlow').then((m) => ({
+    default: m.OnboardingFlow,
+  }))
+);
 import { hapticsService } from './services/hapticsService';
 import { notificationService } from './services/notificationService';
 import { storageService } from './services/storageService';
@@ -76,6 +87,17 @@ import type {
   WorkoutRating,
   WorkoutSplitId,
 } from './types/mizan';
+import type { MizanAiAction } from './services/aiCommandEngine';
+import {
+  computeTomorrowProb,
+  detectOpenSource,
+  loadLocalChurnPrediction,
+  markSessionAlive,
+  markSessionCleanExit,
+  saveLocalChurnPrediction,
+  syncAnonymizedRetention,
+} from './core/churn';
+import { extractIngestEventFromUrl } from './ecosystem/mizanBridge';
 
 export default function App() {
   const [mizanState, setMizanState] = useState<MizanState | null>(() =>
@@ -111,6 +133,44 @@ export default function App() {
 
   // Persist automatically to localStorage + debounced Firestore sync whenever signed in
   useEffect(() => {
+    const crashed = markSessionAlive();
+    const handleUnload = () => markSessionCleanExit();
+    window.addEventListener('beforeunload', handleUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!mizanState || !mizanState.onboarded) return;
+    const prevPred = loadLocalChurnPrediction();
+    const todayKey = localDateKey();
+    const completedToday = mizanState.focus.completedBlocks.filter(
+      (b) => isoToLocalDateKey(b.completedAt) === todayKey
+    ).length;
+    const missedToday = Object.values(
+      mizanState.spirit.dailyLogs[todayKey]?.records ?? {}
+    ).filter((r) => r?.quality === 'missed').length;
+    const prob = computeTomorrowProb({
+      previousRecordDate: mizanState.updatedAt ? isoToLocalDateKey(mizanState.updatedAt) : null,
+      streak: mizanState.spirit.consecutiveAnchorDays,
+      numSessionsCompletedToday: completedToday + mizanState.anchors.filter((a) => a.completed).length,
+      numChallengesIncorrect: missedToday,
+      crashedSinceLastOpen: prevPred ? false : markSessionAlive(),
+      lastActiveTimestamp: mizanState.updatedAt ? new Date(mizanState.updatedAt).getTime() : Date.now(),
+    });
+    const prediction = {
+      latestTomorrowProb: prob,
+      riskBand: prob >= 0.7 ? ('low' as const) : prob >= 0.4 ? ('medium' as const) : ('high' as const),
+      daysSinceLastRecord: 0,
+      openSource: detectOpenSource(),
+      computedAt: new Date().toISOString(),
+    };
+    saveLocalChurnPrediction(prediction);
+    void syncAnonymizedRetention(prediction);
+  }, [mizanState]);
+
+  useEffect(() => {
     if (mizanState) {
       storageService.saveState(mizanState);
       if (authUser?.uid) {
@@ -125,6 +185,44 @@ export default function App() {
       }
     }
   }, [mizanState, authUser?.uid]);
+
+  useEffect(() => {
+    const crashed = markSessionAlive();
+    const handleUnload = () => markSessionCleanExit();
+    window.addEventListener('beforeunload', handleUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!mizanState || !mizanState.onboarded) return;
+    const prevPred = loadLocalChurnPrediction();
+    const todayKey = localDateKey();
+    const completedToday = mizanState.focus.completedBlocks.filter(
+      (b) => isoToLocalDateKey(b.completedAt) === todayKey
+    ).length;
+    const missedToday = Object.values(
+      mizanState.spirit.dailyLogs[todayKey]?.records ?? {}
+    ).filter((r) => r?.quality === 'missed').length;
+    const prob = computeTomorrowProb({
+      previousRecordDate: mizanState.updatedAt ? isoToLocalDateKey(mizanState.updatedAt) : null,
+      streak: mizanState.spirit.consecutiveAnchorDays,
+      numSessionsCompletedToday: completedToday + mizanState.anchors.filter((a) => a.completed).length,
+      numChallengesIncorrect: missedToday,
+      crashedSinceLastOpen: prevPred ? false : markSessionAlive(),
+      lastActiveTimestamp: mizanState.updatedAt ? new Date(mizanState.updatedAt).getTime() : Date.now(),
+    });
+    const prediction = {
+      latestTomorrowProb: prob,
+      riskBand: prob >= 0.7 ? ('low' as const) : prob >= 0.4 ? ('medium' as const) : ('high' as const),
+      daysSinceLastRecord: 0,
+      openSource: detectOpenSource(),
+      computedAt: new Date().toISOString(),
+    };
+    saveLocalChurnPrediction(prediction);
+    void syncAnonymizedRetention(prediction);
+  }, [mizanState]);
 
   useEffect(() => {
     const unsubAuth = firebaseService.subscribeAuth((user) => {
@@ -199,6 +297,32 @@ export default function App() {
     },
     [pushRewardFeedback]
   );
+
+  const handleAddCustomAnchor = useCallback((title: string, cueLabel: string) => {
+    const cleanTitle = title.trim();
+    if (!cleanTitle) return;
+    setMizanState((prev) => {
+      if (!prev) return prev;
+      const now = new Date().toISOString();
+      const nextAnchor = {
+        id: createEventId('custom_anchor'),
+        title: cleanTitle,
+        subtitle: cueLabel.trim() ? `الموعد: ${cueLabel.trim()}` : 'خطوة مخصّصة من تصميمك',
+        domain: 'focus' as const,
+        estimatedMinutes: 10,
+        completed: false,
+        completedAt: null,
+        clarityReward: 4,
+        pointsReward: 20,
+        causalTag: `مرتكز شخصي: ${cleanTitle}`,
+      };
+      return {
+        ...prev,
+        anchors: [nextAnchor, ...prev.anchors].slice(0, 6),
+        updatedAt: now,
+      };
+    });
+  }, []);
 
   const handleDismissRadar = useCallback((radarId: string) => {
     setMizanState((prev) => {
@@ -699,7 +823,7 @@ export default function App() {
               id: createEventId('wish'),
               name,
               price,
-              currency: 'ر.س',
+              currency: getPreferredCurrency(prev),
               targetPoints,
               tier,
               unlockedAt: null,
@@ -877,7 +1001,8 @@ export default function App() {
         const gearEval = autoUnlockGear(
           nextWorkouts,
           prev.body.unlockedGearIds,
-          prev.wishlist
+          prev.wishlist,
+          getPreferredCurrency(prev)
         );
 
         const bodyEvent = createLifeEvent({
@@ -928,7 +1053,8 @@ export default function App() {
       const gearEval = autoUnlockGear(
         nextWorkouts,
         prev.body.unlockedGearIds,
-        prev.wishlist
+        prev.wishlist,
+        getPreferredCurrency(prev)
       );
 
       const csvEvent = createLifeEvent({
@@ -963,7 +1089,7 @@ export default function App() {
     setMizanState((prev) => {
       if (!prev) return prev;
       const now = new Date().toISOString();
-      const dateKey = now.slice(0, 10);
+      const dateKey = isoToLocalDateKey(now);
       const filtered = prev.body.sleepLogs.filter((s) => s.dateKey !== dateKey);
 
       const sleepEvent = createLifeEvent({
@@ -993,7 +1119,7 @@ export default function App() {
     setMizanState((prev) => {
       if (!prev) return prev;
       const now = new Date().toISOString();
-      const dateKey = now.slice(0, 10);
+      const dateKey = isoToLocalDateKey(now);
       const existing = prev.body.hydrationLogs.find((h) => h.dateKey === dateKey);
       if (existing?.completed) return prev;
 
@@ -1017,6 +1143,107 @@ export default function App() {
         },
         lifeEvents: [...prev.lifeEvents, hydEvent],
         updatedAt: now,
+      };
+    });
+  }, []);
+
+  const handleLogNutrition = useCallback(
+    (waterLiters?: number, proteinGrams?: number, calories?: number) => {
+      setMizanState((prev) => {
+        if (!prev) return prev;
+        const now = new Date().toISOString();
+        const dateKey = isoToLocalDateKey(now);
+        const existingLogs = prev.body.nutritionLogs ?? [];
+        const existing = existingLogs.find((n) => n.dateKey === dateKey);
+        const nextEntry = {
+          dateKey,
+          waterLiters: Number(
+            ((existing?.waterLiters ?? 0) + (waterLiters ?? 0)).toFixed(2)
+          ),
+          proteinGrams: Math.round((existing?.proteinGrams ?? 0) + (proteinGrams ?? 0)),
+          calories:
+            typeof calories === 'number'
+              ? Math.round((existing?.calories ?? 0) + calories)
+              : existing?.calories,
+        };
+        const filteredHyd = prev.body.hydrationLogs.filter((h) => h.dateKey !== dateKey);
+        const hydDone = nextEntry.waterLiters >= 1.5 || nextEntry.proteinGrams >= 60;
+        const nutEvent = createLifeEvent({
+          domain: 'body',
+          eventType: 'nutrition_logged',
+          clarityDelta: 2,
+          pointsDelta: 15,
+          causalTag: `تغذية: ${nextEntry.waterLiters}ل ماء · ${nextEntry.proteinGrams}غ بروتين`,
+          createdAt: now,
+        });
+        return {
+          ...prev,
+          clarity: applyClarityDelta(prev.clarity, 2),
+          points: prev.points + 15,
+          body: {
+            ...prev.body,
+            nutritionLogs: [
+              nextEntry,
+              ...existingLogs.filter((n) => n.dateKey !== dateKey),
+            ].slice(0, 30),
+            hydrationLogs: hydDone
+              ? [{ dateKey, completed: true, loggedAt: now }, ...filteredHyd]
+              : prev.body.hydrationLogs,
+          },
+          lifeEvents: [...prev.lifeEvents, nutEvent],
+          updatedAt: now,
+        };
+      });
+    },
+    []
+  );
+
+  const handleLogGrooming = useCallback((kind: 'haircut' | 'beard' | 'jumuah') => {
+    setMizanState((prev) => {
+      if (!prev) return prev;
+      const now = new Date().toISOString();
+      const dateKey = isoToLocalDateKey(now);
+      const label =
+        kind === 'haircut'
+          ? 'حلاقة وتنسيق الشعر'
+          : kind === 'beard'
+            ? 'تهذيب اللحية والعناية'
+            : 'سنن الجمعة والنظافة';
+      const ev = createLifeEvent({
+        domain: 'wardrobe',
+        eventType: `grooming_${kind}`,
+        clarityDelta: 2,
+        pointsDelta: 15,
+        causalTag: label,
+        createdAt: now,
+      });
+      return {
+        ...prev,
+        clarity: applyClarityDelta(prev.clarity, 2),
+        points: prev.points + 15,
+        wardrobe: {
+          ...prev.wardrobe,
+          lastHaircutAt: kind === 'haircut' ? now : prev.wardrobe.lastHaircutAt,
+          lastBeardTrimAt: kind === 'beard' ? now : prev.wardrobe.lastBeardTrimAt,
+          jumuahPrepDateKey: kind === 'jumuah' ? dateKey : prev.wardrobe.jumuahPrepDateKey,
+        },
+        lifeEvents: [...prev.lifeEvents, ev],
+        updatedAt: now,
+      };
+    });
+  }, []);
+
+  const handleAdjustQada = useCallback((delta: number) => {
+    setMizanState((prev) => {
+      if (!prev) return prev;
+      const nextCount = Math.max(0, (prev.spirit.qadaCount ?? 0) + delta);
+      return {
+        ...prev,
+        spirit: {
+          ...prev.spirit,
+          qadaCount: nextCount,
+        },
+        updatedAt: new Date().toISOString(),
       };
     });
   }, []);
@@ -1246,7 +1473,8 @@ export default function App() {
       const escalation = evaluateHabitEscalation(
         prev.health.habits,
         nextSymptoms,
-        prev.wishlist
+        prev.wishlist,
+        getPreferredCurrency(prev)
       );
 
       const symEvent = createLifeEvent({
@@ -1277,7 +1505,7 @@ export default function App() {
     setMizanState((prev) => {
       if (!prev) return prev;
       const now = new Date().toISOString();
-      const dateKey = now.slice(0, 10);
+      const dateKey = isoToLocalDateKey(now);
       const target = prev.health.habits.find((h) => h.id === habitId);
       if (!target || target.lastCompletedDate === dateKey) return prev;
 
@@ -1324,7 +1552,8 @@ export default function App() {
       const escalation = evaluateHabitEscalation(
         updatedBeforeEval,
         prev.health.symptoms,
-        prev.wishlist
+        prev.wishlist,
+        getPreferredCurrency(prev)
       );
 
       return {
@@ -1375,6 +1604,44 @@ export default function App() {
 
   // Silently refresh weather on mount if wardrobe enabled & stale (> 60 min)
   const weatherBootRef = useRef(false);
+  useEffect(() => {
+    const crashed = markSessionAlive();
+    const handleUnload = () => markSessionCleanExit();
+    window.addEventListener('beforeunload', handleUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!mizanState || !mizanState.onboarded) return;
+    const prevPred = loadLocalChurnPrediction();
+    const todayKey = localDateKey();
+    const completedToday = mizanState.focus.completedBlocks.filter(
+      (b) => isoToLocalDateKey(b.completedAt) === todayKey
+    ).length;
+    const missedToday = Object.values(
+      mizanState.spirit.dailyLogs[todayKey]?.records ?? {}
+    ).filter((r) => r?.quality === 'missed').length;
+    const prob = computeTomorrowProb({
+      previousRecordDate: mizanState.updatedAt ? isoToLocalDateKey(mizanState.updatedAt) : null,
+      streak: mizanState.spirit.consecutiveAnchorDays,
+      numSessionsCompletedToday: completedToday + mizanState.anchors.filter((a) => a.completed).length,
+      numChallengesIncorrect: missedToday,
+      crashedSinceLastOpen: prevPred ? false : markSessionAlive(),
+      lastActiveTimestamp: mizanState.updatedAt ? new Date(mizanState.updatedAt).getTime() : Date.now(),
+    });
+    const prediction = {
+      latestTomorrowProb: prob,
+      riskBand: prob >= 0.7 ? ('low' as const) : prob >= 0.4 ? ('medium' as const) : ('high' as const),
+      daysSinceLastRecord: 0,
+      openSource: detectOpenSource(),
+      computedAt: new Date().toISOString(),
+    };
+    saveLocalChurnPrediction(prediction);
+    void syncAnonymizedRetention(prediction);
+  }, [mizanState]);
+
   useEffect(() => {
     if (
       !weatherBootRef.current &&
@@ -1654,7 +1921,7 @@ export default function App() {
           eventType: kind === 'fuel' ? 'garage_fuel_logged' : 'garage_maintenance_logged',
           clarityDelta: 1,
           pointsDelta: 5,
-          causalTag: `${kind === 'fuel' ? 'وقود' : 'صيانة'}: ${note} (${amount} ر.س)`,
+          causalTag: `${kind === 'fuel' ? 'وقود' : 'صيانة'}: ${note} (${amount} ${getPreferredCurrency(prev)})`,
           createdAt: now,
         });
 
@@ -1780,7 +2047,7 @@ export default function App() {
               id: createEventId('wish_gar'),
               name: wishName,
               price: estimatedCost,
-              currency: 'ر.س',
+              currency: getPreferredCurrency(prev),
               targetPoints: 0,
               tier: 1,
               unlockedAt: now,
@@ -1894,7 +2161,7 @@ export default function App() {
       setMizanState((prev) => {
         if (!prev) return prev;
         const now = new Date().toISOString();
-        const todayKey = now.slice(0, 10);
+        const todayKey = isoToLocalDateKey(now);
         const basePages =
           prev.quran.lastReadDateKey === todayKey ? prev.quran.pagesReadToday : 0;
         const nextPages = basePages + Math.max(1, pagesDelta);
@@ -2355,7 +2622,8 @@ export default function App() {
       const gearEval = autoUnlockGear(
         nextWorkouts,
         prev.body.unlockedGearIds,
-        prev.wishlist
+        prev.wishlist,
+        getPreferredCurrency(prev)
       );
 
       const simEvent = createLifeEvent({
@@ -2410,7 +2678,7 @@ export default function App() {
         createdAt: new Date(Date.now() - 36 * 3600_000).toISOString(),
       };
 
-      const todayKey = now.slice(0, 10);
+      const todayKey = isoToLocalDateKey(now);
       return {
         ...prev,
         clarity: applyClarityDelta(prev.clarity, -5),
@@ -2421,7 +2689,7 @@ export default function App() {
           ...prev.body,
           workouts:
             prev.body.workouts.length > 0
-              ? prev.body.workouts.filter((w) => w.createdAt.slice(0, 10) !== todayKey)
+              ? prev.body.workouts.filter((w) => isoToLocalDateKey(w.createdAt) !== todayKey)
               : [yesterdayWorkout],
           sleepLogs: [
             { dateKey: todayKey, hours: 5, loggedAt: now },
@@ -2458,7 +2726,7 @@ export default function App() {
       const seededSleep = [0, 1, 2, 3].map((d) => {
         const dt = new Date(nowMs - d * 24 * 3600_000);
         return {
-          dateKey: dt.toISOString().slice(0, 10),
+          dateKey: localDateKey(dt),
           hours: d === 1 ? 5 : 7.5,
           loggedAt: dt.toISOString(),
         };
@@ -2512,7 +2780,8 @@ export default function App() {
       const escalation = evaluateHabitEscalation(
         prev.health.habits,
         seededSymptoms,
-        prev.wishlist
+        prev.wishlist,
+        getPreferredCurrency(prev)
       );
 
       return {
@@ -2554,6 +2823,18 @@ export default function App() {
         const normalized = storageService.loadState();
         if (normalized) setMizanState(normalized);
         setCloudSyncFeedback('تم تسجيل الدخول واستعادة بياناتك من السحابة بنجاح.');
+      } else if (remote && mizanState) {
+        const remoteMs = Date.parse(remote.updatedAt || '');
+        const localMs = Date.parse(mizanState.updatedAt || '');
+        if (Number.isFinite(remoteMs) && (!Number.isFinite(localMs) || remoteMs > localMs)) {
+          storageService.saveState(remote);
+          const normalized = storageService.loadState();
+          if (normalized) setMizanState(normalized);
+          setCloudSyncFeedback('تم تسجيل الدخول واستعادة النسخة الأحدث من السحابة.');
+        } else {
+          await firebaseService.saveCloudWorkspace(user.uid, mizanState);
+          setCloudSyncFeedback('تم تسجيل الدخول ومزامنة ملفك الأحدث مع السحابة.');
+        }
       } else if (mizanState) {
         await firebaseService.saveCloudWorkspace(user.uid, mizanState);
         setCloudSyncFeedback('تم تسجيل الدخول ومزامنة ملفك الحالي مع السحابة.');
@@ -2645,7 +2926,7 @@ export default function App() {
         if (!prev) return prev;
         const nowDate = new Date();
         const nowIso = nowDate.toISOString();
-        const todayKey = nowIso.slice(0, 10);
+        const todayKey = isoToLocalDateKey(nowIso);
         const prayerDateKey = getLocalDateKeyForLocation(prev.spirit.location, nowDate);
         const cleanNote = note?.trim();
         const causalTag = cleanNote
@@ -2656,7 +2937,7 @@ export default function App() {
           if (ev.domain !== 'spirit' || !ev.eventType.startsWith('soul_pulse_')) {
             return false;
           }
-          const evDay = ev.createdAt.slice(0, 10);
+          const evDay = isoToLocalDateKey(ev.createdAt);
           return evDay === todayKey || evDay === prayerDateKey;
         });
 
@@ -2740,6 +3021,65 @@ export default function App() {
     [pushRewardFeedback]
   );
 
+  // Ingest ecosystem events from satellite apps (عَزْم AZM, بَيَان BAYAN, إِتْقَان ITQAN)
+  useEffect(() => {
+    const ingestFromUrl = (rawUrl: string) => {
+      const incoming = extractIngestEventFromUrl(rawUrl);
+      if (!incoming) return false;
+
+      if (Array.isArray(incoming.workouts) && incoming.workouts.length > 0) {
+        handleImportWorkouts(incoming.workouts);
+      } else {
+        handleLogToolEvent({
+          domain: incoming.domain,
+          eventType: incoming.eventType,
+          pointsDelta: incoming.pointsDelta,
+          clarityDelta: incoming.clarityDelta,
+          causalTag: incoming.title,
+        });
+      }
+      hapticsService.success();
+      return true;
+    };
+
+    const processCurrentUrl = () => {
+      if (ingestFromUrl(window.location.href)) {
+        try {
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('mizan_ingest');
+          cleanUrl.searchParams.delete('event');
+          window.history.replaceState({}, '', cleanUrl.toString());
+        } catch {
+          // ignore URL cleanup errors
+        }
+      }
+      const win = window as unknown as { __MIZAN_PENDING_DEEPLINK__?: string };
+      if (win.__MIZAN_PENDING_DEEPLINK__) {
+        ingestFromUrl(win.__MIZAN_PENDING_DEEPLINK__);
+        delete win.__MIZAN_PENDING_DEEPLINK__;
+      }
+    };
+
+    const handleDeepLinkEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      if (typeof detail === 'string') {
+        ingestFromUrl(detail);
+        const win = window as unknown as { __MIZAN_PENDING_DEEPLINK__?: string };
+        delete win.__MIZAN_PENDING_DEEPLINK__;
+      }
+    };
+
+    processCurrentUrl();
+    window.addEventListener('hashchange', processCurrentUrl);
+    window.addEventListener('popstate', processCurrentUrl);
+    window.addEventListener('mizan:deeplink', handleDeepLinkEvent);
+    return () => {
+      window.removeEventListener('hashchange', processCurrentUrl);
+      window.removeEventListener('popstate', processCurrentUrl);
+      window.removeEventListener('mizan:deeplink', handleDeepLinkEvent);
+    };
+  }, [handleImportWorkouts, handleLogToolEvent]);
+
   const handleImportBackupState = useCallback((rawJson: string): boolean => {
     const imported = storageService.importBackupState(rawJson);
     if (!imported) return false;
@@ -2766,6 +3106,13 @@ export default function App() {
         </div>
       )}
       <div className="w-full max-w-[430px] mx-auto min-h-[100dvh] bg-[#070B10] sm:border-x sm:border-white/[0.09] sm:shadow-[0_0_90px_rgba(0,0,0,0.82)] relative overflow-x-hidden">
+        <Suspense
+          fallback={
+            <div className="min-h-[100dvh] flex items-center justify-center p-5">
+              <ViewFallback />
+            </div>
+          }
+        >
         {!mizanState || !mizanState.onboarded ? (
           <OnboardingFlow
             onComplete={handleOnboardingComplete}
@@ -2775,6 +3122,67 @@ export default function App() {
           <DashboardShell
             state={mizanState}
             lastRewardFeedback={lastRewardFeedback}
+            onAddCustomAnchor={handleAddCustomAnchor}
+            onExecuteAiActions={(actions: MizanAiAction[]) => {
+              const todayKey = localDateKey();
+              for (const action of actions) {
+                switch (action.type) {
+                  case 'log_prayer':
+                    handlePrayerCheckIn(action.prayer, action.quality, todayKey);
+                    break;
+                  case 'log_quran':
+                    handleLogQuranPages(action.pages);
+                    break;
+                  case 'complete_anchor':
+                    if (action.anchorId) handleCompleteAnchor(action.anchorId);
+                    break;
+                  case 'log_soul_pulse':
+                    handleLogSoulPulse(action.moodId, action.note);
+                    break;
+                  case 'log_sleep':
+                    handleLogSleepHours(action.hours);
+                    break;
+                  case 'log_nutrition':
+                    handleLogNutrition(
+                      action.waterLiters,
+                      action.proteinGrams,
+                      action.calories
+                    );
+                    break;
+                  case 'log_workout':
+                    handleLogWorkout({
+                      split: action.split,
+                      muscles: action.muscles,
+                      rating: action.rating,
+                      steps: action.steps,
+                    });
+                    break;
+                  case 'log_finance':
+                    handleLogTransaction(action.kind, action.amount, action.category);
+                    break;
+                  case 'add_wishlist':
+                    handleAddWishlistItem(action.name, action.price, action.tier ?? 2);
+                    break;
+                  case 'log_odometer':
+                    handleUpdateOdometer(action.odometerKm);
+                    break;
+                  case 'log_garage_expense':
+                    handleLogGarageExpense(action.kind, action.amount, action.note);
+                    break;
+                  case 'complete_service':
+                    handleCompleteVehicleService(action.taskKey);
+                    break;
+                  case 'log_grooming':
+                    handleLogGrooming(action.kind);
+                    break;
+                  case 'start_focus':
+                    handleStartFocusBlock();
+                    break;
+                  default:
+                    break;
+                }
+              }
+            }}
             onCompleteAnchor={handleCompleteAnchor}
             onDismissRadar={handleDismissRadar}
             onUpdateClarity={handleUpdateClarity}
@@ -2866,6 +3274,7 @@ export default function App() {
             onImportBackupState={handleImportBackupState}
           />
         )}
+        </Suspense>
       </div>
     </div>
   );

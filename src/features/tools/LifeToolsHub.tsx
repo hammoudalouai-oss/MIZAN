@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
+import { isoToLocalDateKey, localDateKey } from '../../utils/dateKey';
 import {
   Activity,
   Award,
@@ -181,7 +183,7 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
   onImportBackupState,
   onNavigateTab,
 }) => {
-  const todayKey = new Date().toISOString().slice(0, 10);
+  const todayKey = localDateKey();
   const [toolsState, setToolsState] = useState<ToolsSuiteState>(() =>
     toolsStorage.load(todayKey)
   );
@@ -348,7 +350,7 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
     const days = new Set<string>();
     for (const ev of state.lifeEvents) {
       if (new Date(ev.createdAt).getTime() >= cutoff) {
-        days.add(ev.createdAt.slice(0, 10));
+        days.add(isoToLocalDateKey(ev.createdAt));
       }
     }
     return days.size;
@@ -477,7 +479,7 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
 
         <div className="relative">
           <Search
-            className="h-4 w-4 text-[#64748B] absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            className="h-4 w-4 text-[#8191A6] absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
             aria-hidden="true"
           />
           <input
@@ -486,7 +488,7 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="ابحث عن أداة (مسبحة، زكاة، تنفس، نوم، نسخ...)"
             aria-label="ابحث في الأدوات"
-            className="w-full h-11 rounded-2xl bg-[#0B0F14] border border-white/[0.08] ps-10 pe-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B] outline-none focus:border-[#2DD4BF]/50"
+            className="w-full h-11 rounded-2xl bg-[#0B0F14] border border-white/[0.08] ps-10 pe-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6] outline-none focus:border-[#2DD4BF]/50"
           />
         </div>
 
@@ -501,13 +503,20 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
                   hapticsService.selection();
                   setCategoryFilter(cat.id);
                 }}
-                className={`min-h-[38px] px-3 rounded-xl text-[11px] font-medium whitespace-nowrap transition-all border ${
+                className={`relative min-h-[38px] px-3 rounded-xl text-[11px] font-medium whitespace-nowrap transition-colors border ${
                   active
-                    ? 'bg-[#E5B869]/15 border-[#E5B869]/40 text-[#E5B869]'
+                    ? 'border-[#E5B869]/40 text-[#E5B869]'
                     : 'bg-white/[0.03] border-white/[0.06] text-[#94A3B8] hover:text-[#CBD5E1]'
                 }`}
               >
-                {cat.label}
+                {active && (
+                  <motion.span
+                    layoutId="tools-category-pill"
+                    transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                    className="absolute inset-0 rounded-xl bg-[#E5B869]/15 -z-0"
+                  />
+                )}
+                <span className="relative z-10">{cat.label}</span>
               </button>
             );
           })}
@@ -735,7 +744,7 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
               onChange={(e) => setIntentionDraft(e.target.value)}
               placeholder="اكتب نيتك الخالصة لليوم..."
               aria-label="نية اليوم"
-              className="flex-1 min-w-0 h-11 rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B]"
+              className="flex-1 min-w-0 h-11 rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6]"
             />
             <button
               type="button"
@@ -842,7 +851,7 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
             onChange={(e) => setWorryDraft(e.target.value)}
             placeholder="أفرغ ما يثقل ذهنك هنا ثم اطوهِ واتركه يمضي..."
             aria-label="تفريغ القلق الذهني"
-            className="w-full rounded-2xl bg-[#0B0F14] border border-white/[0.08] p-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B]"
+            className="w-full rounded-2xl bg-[#0B0F14] border border-white/[0.08] p-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6]"
           />
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] text-[#2DD4BF]">
@@ -896,7 +905,7 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
               onChange={(e) => setGratitudeDraft(e.target.value)}
               placeholder="نعمة تشكر الله عليها اليوم..."
               aria-label="إضافة امتنان"
-              className="flex-1 min-w-0 h-11 rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B]"
+              className="flex-1 min-w-0 h-11 rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6]"
             />
             <button
               type="button"
@@ -944,7 +953,7 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
                         gratitudeEntries: p.gratitudeEntries.filter((g) => g.id !== item.id),
                       }));
                     }}
-                    className="text-[#64748B] hover:text-[#CBD5E1] shrink-0"
+                    className="text-[#8191A6] hover:text-[#CBD5E1] shrink-0"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -1159,7 +1168,7 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
                 className="rounded-2xl bg-[#0B0F14]/70 border border-white/[0.06] p-3 flex items-start justify-between gap-2"
               >
                 <div className="space-y-1">
-                  <span className="text-[10px] font-medium text-[#E5B869]">
+                  <span className="text-[11px] font-medium text-[#E5B869]">
                     {dua.catLabel}
                   </span>
                   <p className="text-xs leading-relaxed text-[#E2E8F0]">{dua.text}</p>
@@ -1335,19 +1344,19 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
 
           <div className="grid grid-cols-3 gap-2">
             <div className="rounded-xl bg-[#0B0F14]/70 border border-white/[0.05] p-2.5 text-center">
-              <p className="text-[10px] text-[#94A3B8]">البروتين</p>
+              <p className="text-[11px] text-[#94A3B8]">البروتين</p>
               <p dir="ltr" className="text-xs font-bold text-[#2DD4BF] tabular-nums mt-0.5">
                 {nutritionTargets.proteinGrams}g
               </p>
             </div>
             <div className="rounded-xl bg-[#0B0F14]/70 border border-white/[0.05] p-2.5 text-center">
-              <p className="text-[10px] text-[#94A3B8]">الماء</p>
+              <p className="text-[11px] text-[#94A3B8]">الماء</p>
               <p dir="ltr" className="text-xs font-bold text-[#2DD4BF] tabular-nums mt-0.5">
                 {nutritionTargets.waterLiters}L
               </p>
             </div>
             <div className="rounded-xl bg-[#0B0F14]/70 border border-white/[0.05] p-2.5 text-center">
-              <p className="text-[10px] text-[#94A3B8]">السعرات</p>
+              <p className="text-[11px] text-[#94A3B8]">السعرات</p>
               <p dir="ltr" className="text-xs font-bold text-[#E5B869] tabular-nums mt-0.5">
                 {nutritionTargets.calories}
               </p>
@@ -1371,7 +1380,7 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
 
           <div className="grid grid-cols-3 gap-2">
             <label className="space-y-1">
-              <span className="text-[10px] text-[#94A3B8]">المدخرات</span>
+              <span className="text-[11px] text-[#94A3B8]">المدخرات</span>
               <input
                 type="number"
                 min={0}
@@ -1383,7 +1392,7 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[10px] text-[#94A3B8]">النصاب</span>
+              <span className="text-[11px] text-[#94A3B8]">النصاب</span>
               <input
                 type="number"
                 min={0}
@@ -1395,7 +1404,7 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[10px] text-[#94A3B8]">الدخل الشهري</span>
+              <span className="text-[11px] text-[#94A3B8]">الدخل الشهري</span>
               <input
                 type="number"
                 min={0}
@@ -1421,19 +1430,19 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
 
           <div className="grid grid-cols-3 gap-2 text-center">
             <div className="rounded-xl bg-[#0B0F14]/65 p-2">
-              <p className="text-[10px] text-[#94A3B8]">أساسيات 50%</p>
+              <p className="text-[11px] text-[#94A3B8]">أساسيات 50%</p>
               <p dir="ltr" className="text-xs font-semibold text-[#F8FAFC] tabular-nums">
                 {zakatResult.needsAmount}
               </p>
             </div>
             <div className="rounded-xl bg-[#0B0F14]/65 p-2">
-              <p className="text-[10px] text-[#94A3B8]">مرونة 30%</p>
+              <p className="text-[11px] text-[#94A3B8]">مرونة 30%</p>
               <p dir="ltr" className="text-xs font-semibold text-[#94A3B8] tabular-nums">
                 {zakatResult.wantsAmount}
               </p>
             </div>
             <div className="rounded-xl bg-[#0B0F14]/65 p-2">
-              <p className="text-[10px] text-[#94A3B8]">ادخار 20%</p>
+              <p className="text-[11px] text-[#94A3B8]">ادخار 20%</p>
               <p dir="ltr" className="text-xs font-semibold text-[#2DD4BF] tabular-nums">
                 {zakatResult.savingsAmount}
               </p>
@@ -1455,7 +1464,7 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
                 14. مقارن المصروف اليومي بالسنوي
               </h3>
             </div>
-            <span dir="ltr" className="text-[10.5px] text-[#94A3B8] tabular-nums">
+            <span dir="ltr" className="text-[11px] text-[#94A3B8] tabular-nums">
               ساعة جهد: {state.finance.hourlyEffortValue}
             </span>
           </div>
@@ -1477,19 +1486,19 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
 
           <div className="grid grid-cols-3 gap-2 text-center">
             <div className="rounded-xl bg-[#0B0F14]/65 p-2">
-              <p className="text-[10px] text-[#94A3B8]">شهرياً</p>
+              <p className="text-[11px] text-[#94A3B8]">شهرياً</p>
               <p dir="ltr" className="text-xs font-semibold text-[#F8FAFC] tabular-nums">
                 {microSpendImpact.monthly}
               </p>
             </div>
             <div className="rounded-xl bg-[#0B0F14]/65 p-2">
-              <p className="text-[10px] text-[#94A3B8]">سنوياً</p>
+              <p className="text-[11px] text-[#94A3B8]">سنوياً</p>
               <p dir="ltr" className="text-xs font-bold text-[#E5B869] tabular-nums">
                 {microSpendImpact.yearly}
               </p>
             </div>
             <div className="rounded-xl bg-[#0B0F14]/65 p-2">
-              <p className="text-[10px] text-[#94A3B8]">ساعات عمل سنوية</p>
+              <p className="text-[11px] text-[#94A3B8]">ساعات عمل سنوية</p>
               <p dir="ltr" className="text-xs font-semibold text-[#2DD4BF] tabular-nums">
                 {microSpendImpact.yearlyEffortHours}h
               </p>
@@ -1613,7 +1622,7 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
             onChange={(e) => setEventsSearch(e.target.value)}
             placeholder="تصفية نصية في السجل..."
             aria-label="تصفية سجل الأحداث"
-            className="w-full h-10 rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B]"
+            className="w-full h-10 rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6]"
           />
 
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
@@ -1645,7 +1654,7 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
 
           <div className="max-h-56 overflow-y-auto space-y-1.5 pe-0.5">
             {filteredLifeEvents.length === 0 ? (
-              <p className="text-xs text-[#64748B] py-3 text-center">
+              <p className="text-xs text-[#8191A6] py-3 text-center">
                 لا توجد أحداث مطابقة لهذا الفلتر.
               </p>
             ) : (
@@ -1656,8 +1665,8 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
                 >
                   <div className="min-w-0">
                     <p className="text-[#E2E8F0] truncate">{ev.causalTag}</p>
-                    <p dir="ltr" className="text-[10px] text-[#64748B] tabular-nums inline-block">
-                      {ev.createdAt.slice(0, 10)} · {ev.domain}
+                    <p dir="ltr" className="text-[11px] text-[#8191A6] tabular-nums inline-block">
+                      {isoToLocalDateKey(ev.createdAt)} · {ev.domain}
                     </p>
                   </div>
                   <span dir="ltr" className="text-[#2DD4BF] font-semibold tabular-nums shrink-0">
@@ -1703,7 +1712,7 @@ export const LifeToolsHub: React.FC<LifeToolsHubProps> = ({
                 <span>{label}</span>
                 <kbd
                   dir="ltr"
-                  className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-[#E5B869]"
+                  className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-[#E5B869]"
                 >
                   {shortcut}
                 </kbd>

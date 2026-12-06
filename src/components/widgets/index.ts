@@ -2,7 +2,6 @@ export { BaseWidgetCard, getAccentHex } from './BaseWidgetCard';
 export { ClarityPulseWidget } from './ClarityPulseWidget';
 export { FocusTimerWidget } from './FocusTimerWidget';
 export { GarageHealthWidget } from './GarageHealthWidget';
-export { HealthHabitsTrendChart } from './HealthHabitsTrendChart';
 export { ModularWidgetGrid } from './ModularWidgetGrid';
 export type { ModularWidgetGridProps } from './ModularWidgetGrid';
 export { NextPrayerWidget } from './NextPrayerWidget';

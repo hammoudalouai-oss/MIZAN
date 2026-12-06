@@ -4,6 +4,7 @@ import {
 } from './clarityEngine';
 import { computeWeeklyFocusEfficiency } from './focusEngine';
 import { SYMPTOM_META } from './healthEngine';
+import { getPreferredCurrency } from './pointsEngine';
 import {
   PRAYER_LABELS,
   getLocalDateKeyForLocation,
@@ -11,6 +12,7 @@ import {
 import { buildSpacedReviewQueue } from './quranEngine';
 import { applySeasonCalibration } from './seasonEngine';
 import { computeSevenDomainBalance } from './toolsEngine';
+import { isoToLocalDateKey, localDateKey } from '../utils/dateKey';
 import type { CloudNote } from '../services/firebaseService';
 import type { ToolsSuiteState } from '../services/toolsStorage';
 import type { MizanState, PrayerKey } from '../types/mizan';
@@ -59,7 +61,7 @@ function daysBetweenIso(fromIso: string, now: Date): number {
 }
 
 function formatShortDate(iso: string): string {
-  return iso ? iso.slice(0, 10) : '';
+  return iso ? isoToLocalDateKey(iso) : '';
 }
 
 function formatClock(iso: string): string {
@@ -78,7 +80,7 @@ export function buildComprehensiveMizanContext(
   cloudNotes: CloudNote[] = [],
   now: Date = new Date()
 ): ComprehensiveMizanContext {
-  const todayKey = now.toISOString().slice(0, 10);
+  const todayKey = localDateKey(now);
   const prayerDateKey = getLocalDateKeyForLocation(state.spirit.location, now);
   const dailyClarity = computeDailyClarityBreakdown(state, now);
   const focusEff = computeWeeklyFocusEfficiency(state, now);
@@ -89,6 +91,7 @@ export function buildComprehensiveMizanContext(
 
   // 1. Profile, Season & Clarity
   const userName = state.profile?.name || 'صديقي';
+  const currency = getPreferredCurrency(state);
   const modeLabel = MODE_LABELS[state.profile?.mode ?? 'balanced'] ?? 'المتوازن';
   const anchorsDone = state.anchors.filter((a) => a.completed).length;
 
@@ -206,9 +209,9 @@ export function buildComprehensiveMizanContext(
 - رسالة الذات التحفيزية: ${state.shield.vault.personalMessage || 'غير محددة'}`,
 
     `=== 7. المال والأمنيات وصندوق التبريد ===
-- الرصيد المتاح: ${state.finance.availableBalance} ر.س | احتياطي الطوارئ: ${state.finance.emergencyReserve} ر.س | الفائض فوق الاحتياطي: ${surplusAboveReserve} ر.س | قيمة الساعة: ${state.finance.hourlyEffortValue} ر.س
+- الرصيد المتاح: ${state.finance.availableBalance} ${currency} | احتياطي الطوارئ: ${state.finance.emergencyReserve} ${currency} | الفائض فوق الاحتياطي: ${surplusAboveReserve} ${currency} | قيمة الساعة: ${state.finance.hourlyEffortValue} ${currency}
 - الأمنيات النشطة (${state.wishlist.length}): ${state.wishlist.map((w) => `${w.name} (${w.price} ${w.currency} - مستوى ${w.tier})`).join(' | ') || 'لا توجد'}
-- صندوق التبريد 48 ساعة (نشط: ${activeCooling.length}): ${activeCooling.map((c) => `${c.name} (${c.price} ر.س)`).join(' | ') || 'فارغ'}
+- صندوق التبريد 48 ساعة (نشط: ${activeCooling.length}): ${activeCooling.map((c) => `${c.name} (${c.price} ${currency})`).join(' | ') || 'فارغ'}
 - أحدث المعاملات (${state.finance.transactions.length}): ${recentTxs.map((t) => `${t.type === 'income' ? '+' : '-'}${t.amount} (${t.category})`).join(' | ') || 'لا توجد'}`,
 
     `=== 8. الوحدات الإضافية (الخزانة والكراج) ===
@@ -278,7 +281,7 @@ export function buildComprehensiveMizanContext(
     {
       id: 'finance',
       label: 'المال والأمنيات',
-      countLabel: `${state.finance.availableBalance} ر.س · ${state.wishlist.length} أمنية`,
+      countLabel: `${state.finance.availableBalance} ${currency} · ${state.wishlist.length} أمنية`,
       hasData: state.finance.transactions.length > 0 || state.wishlist.length > 0,
     },
     {
@@ -320,7 +323,7 @@ export function buildComprehensiveMizanContext(
     `الهدف الأسبوعي: ${state.focus.pyramid.week}`,
     `جلسات التركيز: ${state.focus.completedBlocks.length}`,
     `التمارين: ${state.body.workouts.length}`,
-    `الرصيد: ${state.finance.availableBalance} ر.س`,
+    `الرصيد: ${state.finance.availableBalance} ${currency}`,
     `الأحداث: ${state.lifeEvents.length}`,
   ].join(' — ');
 
@@ -345,6 +348,7 @@ export function buildFullSemanticSearchCorpus(
   cloudNotes: CloudNote[] = []
 ): SemanticCorpusItem[] {
   const items: SemanticCorpusItem[] = [];
+  const corpusCurrency = getPreferredCurrency(state);
   const seen = new Set<string>();
   const pushItem = (item: SemanticCorpusItem) => {
     if (!item.text.trim() || seen.has(item.id)) return;
@@ -478,7 +482,7 @@ export function buildFullSemanticSearchCorpus(
       id: `cool_${c.id}`,
       title: `صندوق التبريد 48س: ${c.name}`,
       domain: 'finance',
-      text: `السعر ${c.price} ر.س — الحالة: ${c.status}`,
+      text: `السعر ${c.price} ${corpusCurrency} — الحالة: ${c.status}`,
     });
   });
 
@@ -487,7 +491,7 @@ export function buildFullSemanticSearchCorpus(
       id: `tx_${tx.id}`,
       title: `${tx.type === 'income' ? 'دخل' : 'مصروف'}: ${tx.category}`,
       domain: 'finance',
-      text: `المبلغ ${tx.amount} ر.س — بتاريخ ${formatShortDate(tx.createdAt)}`,
+      text: `المبلغ ${tx.amount} ${corpusCurrency} — بتاريخ ${formatShortDate(tx.createdAt)}`,
     });
   });
 
@@ -506,7 +510,7 @@ export function buildFullSemanticSearchCorpus(
       id: `gar_${iv.key}`,
       title: `صيانة المركبة: ${iv.label}`,
       domain: 'garage',
-      text: `كل ${iv.intervalKm} كم — آخر صيانة عند ${iv.lastServiceKm} كم — التكلفة ${iv.estimatedCost} ر.س`,
+      text: `كل ${iv.intervalKm} كم — آخر صيانة عند ${iv.lastServiceKm} كم — التكلفة ${iv.estimatedCost} ${corpusCurrency}`,
     });
   });
 
@@ -549,4 +553,96 @@ export function buildFullSemanticSearchCorpus(
   });
 
   return items.slice(0, 120);
+}
+
+/**
+ * Lazy-loads only the context slices relevant to the user's current query intent.
+ * Prevents token bloat (e.g. omits car odometer/wardrobe unless asked).
+ */
+export function buildIntentScopedContext(
+  userQuery: string,
+  state: MizanState,
+  toolsState: ToolsSuiteState,
+  cloudNotes: CloudNote[] = [],
+  now: Date = new Date()
+): { contextText: string; includedDomains: string[] } {
+  const q = userQuery.toLowerCase();
+  const daily = computeDailyClarityBreakdown(state, now);
+  const todayKey = localDateKey(now);
+  const currency = getPreferredCurrency(state);
+  const includedDomains: string[] = [];
+
+  const lines: string[] = [
+    `[ملخص سريع] المستخدم: ${state.profile?.name || 'صديقي'} | إنجاز اليوم: ${daily.score}% | النقاط: ${state.points} | هدف الأسبوع: ${state.focus.pyramid.week || 'غير محدد'}`,
+  ];
+
+  if (daily.score === 0) {
+    lines.push('تنبيه الحالة: الإنجاز اليومي 0% — ابدأ بالحد الأدنى أو التفريغ الذهني بدون ضغط مهام.');
+  }
+
+  const wantsSpirit = /صلا|فجر|ظهر|عصر|مغرب|عشاء|قر[آا]ن|ورد|حفظ|أذكار|اذكار|ذكر|دعاء/.test(q);
+  const wantsFocus = /تركيز|شغل|عمل|دراس|مشروع|هدف|مهم|تسويف|تشتت|إنتاج|انتاج|أولوي|اولوي/.test(q);
+  const wantsBody = /نوم|تعب|إرهاق|ارهاق|رياض|تمرين|جيم|ماء|صح[ةه]|أعراض|اعراض|وزن|سعرات/.test(q);
+  const wantsFinance = /مال|فلوس|مصروف|مصاريف|شراء|أمني|امني|ميزاني|ادخار|سعر|د\.ج|ر\.س/.test(q);
+  const wantsGarage = /سيار|كراج|زيت|صيان|عداد|بنزين|كيلومتر/.test(q);
+  const wantsWardrobe = /ملابس|لبس|عطر|خزان|طقس|إطلال|اطلال/.test(q);
+  const wantsBroad = /شامل|تقييم|نقد|أسبوع|اسبوع|تقرير|حالتي|وضع/.test(q);
+
+  if (wantsSpirit || wantsBroad) {
+    includedDomains.push('spirit');
+    const quranToday = state.quran.lastReadDateKey === todayKey ? state.quran.pagesReadToday : 0;
+    lines.push(
+      `[الروح] الصلوات: ${daily.prayersDone}/${daily.prayersTarget} | ورد القرآن اليوم: ${quranToday}/${state.quran.dailyPagesTarget} ص | محفوظات: ${state.quran.memorizedUnits.length}`
+    );
+  }
+
+  if (wantsFocus || wantsBroad) {
+    includedDomains.push('focus');
+    const eff = computeWeeklyFocusEfficiency(state, now);
+    const pendingAnchors = state.anchors.filter((a) => !a.completed).map((a) => a.title);
+    lines.push(
+      `[التركيز] اليوم: ${daily.focusDone}/${daily.focusTarget} | الأسبوع: ${eff.completedSessions} جلسات (${eff.totalMinutes}د) | المهام المعلقة: ${pendingAnchors.join('، ') || 'لا يوجد'}`
+    );
+  }
+
+  if (wantsBody || wantsBroad) {
+    includedDomains.push('body');
+    const lastSleep = state.body.sleepLogs[0]?.hours;
+    lines.push(
+      `[الجسد] العادات: ${daily.habitsDone}/${daily.habitsTotal} | آخر نوم: ${typeof lastSleep === 'number' ? `${lastSleep} س` : 'غير مسجل'} | تمارين: ${state.body.workouts.length}`
+    );
+  }
+
+  if (wantsFinance || wantsBroad) {
+    includedDomains.push('finance');
+    const topWish = state.wishlist[0];
+    lines.push(
+      `[المال] الرصيد: ${state.finance.availableBalance} ${currency} | الاحتياطي: ${state.finance.emergencyReserve} ${currency} | الهدف القادم: ${topWish ? `${topWish.name} (${topWish.price} ${currency})` : 'غير محدد'}`
+    );
+  }
+
+  if (wantsGarage) {
+    includedDomains.push('garage');
+    lines.push(
+      `[الكراج] المركبة: ${state.garage.vehicle.name} | العداد: ${state.garage.vehicle.odometerKm} كم`
+    );
+  }
+
+  if (wantsWardrobe) {
+    includedDomains.push('wardrobe');
+    lines.push(
+      `[الخزانة] القطع: ${state.wardrobe.items.length} | العطور: ${state.wardrobe.scents.length}`
+    );
+  }
+
+  if (wantsBroad && cloudNotes.length > 0) {
+    lines.push(`[ملاحظات] ${cloudNotes.slice(0, 3).map((n) => n.title).join('، ')}`);
+  }
+
+  void toolsState; // reserved for future tool-specific intent slices
+
+  return {
+    contextText: lines.join('\n'),
+    includedDomains,
+  };
 }

@@ -11,7 +11,7 @@ import {
   Sparkles,
   Target,
 } from 'lucide-react';
-import { HealthHabitsTrendChart } from '../../components/widgets';
+import { HealthHabitsTrendChart } from '../../components/widgets/HealthHabitsTrendChart';
 import type { WeeklyHealthHabitPoint } from '../../engine/clarityEngine';
 import type { WeeklyFocusEfficiency } from '../../engine/focusEngine';
 import { computeSevenDomainBalance } from '../../engine/toolsEngine';
@@ -78,9 +78,78 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   onRefreshWeeklyDiagnosis,
 }) => {
   const domainBalance = React.useMemo(() => computeSevenDomainBalance(state), [state]);
+  const [correlationOpen, setCorrelationOpen] = React.useState(false);
+  const [shareCopied, setShareCopied] = React.useState(false);
+
+  const avgSleepHours = React.useMemo(() => {
+    const logs = state.body.sleepLogs.slice(0, 7);
+    if (logs.length === 0) return null;
+    return Math.round((logs.reduce((s, l) => s + l.hours, 0) / logs.length) * 10) / 10;
+  }, [state.body.sleepLogs]);
+
+  const correlationHeadline =
+    avgSleepHours !== null && avgSleepHours < 6.5
+      ? `اكتشفنا نمطاً: متوسط نومك (${avgSleepHours} س) قد يفسّر تذبذب التركيز`
+      : `اكتشفنا نمطاً: أتممت ${weeklyFocusEfficiency.completedSessions} جلسة تركيز بإنجاز ${dailyClarityScore}%`;
+
+  const handleCopySafeShareCard = () => {
+    const safeSummary = [
+      `ملخص أسبوعي — مِيزَان`,
+      `• إنجاز اليوم: ${dailyClarityScore}%`,
+      `• جلسات التركيز هذا الأسبوع: ${weeklyFocusEfficiency.completedSessions} (${weeklyFocusEfficiency.totalMinutes} دقيقة)`,
+      `• سلسلة الثبات: ${state.spirit.consecutiveAnchorDays} أيام`,
+    ].join('\n');
+    try {
+      void navigator.clipboard?.writeText(safeSummary);
+      setShareCopied(true);
+      hapticsService.success();
+      setTimeout(() => setShareCopied(false), 2500);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   return (
     <div className="space-y-4 pb-4" data-testid="insights-view">
+      {/* #5 Value-First Correlation & Privacy-Safe Share Card */}
+      <section className="mizan-card rounded-3xl p-5 space-y-3 border border-[#2DD4BF]/25">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-[#2DD4BF]">كشف النمط الأسبوعي</p>
+            <h2 className="text-xs font-semibold text-[#F8FAFC] mt-0.5">
+              {correlationHeadline}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              hapticsService.selection();
+              setCorrelationOpen((v) => !v);
+            }}
+            className="shrink-0 px-2.5 py-1 rounded-xl bg-white/[0.06] text-[11px] font-medium text-[#E5B869]"
+          >
+            {correlationOpen ? 'إخفاء' : 'كشف السبب'}
+          </button>
+        </div>
+
+        {correlationOpen && (
+          <p className="text-xs leading-relaxed text-[#CBD5E1] bg-[#0B0F14]/70 rounded-2xl p-3 border border-white/[0.06]">
+            {avgSleepHours !== null && avgSleepHours < 6.5
+              ? `خلال آخر 7 أيام كان متوسط نومك ${avgSleepHours} ساعات. رفع النوم فوق 7 ساعات يرفع عادة كفاءة جلسات التركيز في اليوم التالي.`
+              : `أنجزت ${weeklyFocusEfficiency.completedSessions} جلسات (${weeklyFocusEfficiency.totalMinutes} دقيقة) مع سلسلة ثبات ${state.spirit.consecutiveAnchorDays} أيام. الاستمرار على خطوة واحدة ثابتة أهم من الكمية.`}
+          </p>
+        )}
+
+        <button
+          type="button"
+          onClick={handleCopySafeShareCard}
+          className="w-full min-h-[38px] rounded-xl bg-white/[0.04] border border-white/[0.08] text-[11px] font-medium text-[#CBD5E1] hover:border-[#2DD4BF]/40 transition-colors"
+        >
+          {shareCopied
+            ? 'تم نسخ بطاقة الإنجاز الآمنة ✓ (بدون أي بيانات خاصة)'
+            : 'نسخ بطاقة الإنجاز الآمنة للمشاركة'}
+        </button>
+      </section>
       {onOpenAiStudio && (
         <button
           type="button"
@@ -159,7 +228,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             <p className="text-xs leading-relaxed text-[#E2E8F0] pt-2">
               {weeklyReflection.text}
             </p>
-            <p className="text-[10.5px] text-[#64748B] tabular-nums">
+            <p className="text-[11px] text-[#8191A6] tabular-nums">
               خلاصة روحية عبر Gemini · {weeklyReflection.eventsAnalyzed} حركة
             </p>
           </div>
@@ -198,27 +267,27 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
 
           <div className="grid grid-cols-2 divide-x divide-x-reverse divide-white/[0.06] pt-1">
             <div className="pe-3">
-              <p className="text-[10.5px] text-[#94A3B8]">الجلسات المنجزة / المخططة</p>
+              <p className="text-[11px] text-[#94A3B8]">الجلسات المنجزة / المخططة</p>
               <p
                 dir="ltr"
                 className="text-sm font-semibold text-[#F8FAFC] tabular-nums mt-0.5 inline-block"
               >
                 {weeklyFocusEfficiency.completedSessions} / {weeklyFocusEfficiency.plannedSessions}
               </p>
-              <p className="text-[10.5px] text-[#64748B] tabular-nums">
+              <p className="text-[11px] text-[#8191A6] tabular-nums">
                 {weeklyFocusEfficiency.totalMinutes} دقيقة عمل عميق
               </p>
             </div>
 
             <div className="ps-3">
-              <p className="text-[10.5px] text-[#94A3B8]">توافق هدف الهرم الأسبوعي</p>
+              <p className="text-[11px] text-[#94A3B8]">توافق هدف الهرم الأسبوعي</p>
               <p
                 dir="ltr"
                 className="text-sm font-semibold text-[#E5B869] tabular-nums mt-0.5 inline-block"
               >
                 {weeklyFocusEfficiency.pyramidAlignmentPercent}%
               </p>
-              <p className="text-[10.5px] text-[#64748B] tabular-nums">
+              <p className="text-[11px] text-[#8191A6] tabular-nums">
                 {weeklyFocusEfficiency.alignedWithWeeklyGoal}/{weeklyFocusEfficiency.completedSessions} جلسة مرتبطة
               </p>
             </div>
@@ -253,7 +322,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                 <p className="text-xs font-semibold text-[#F8FAFC] truncate">
                   أفضل أوقات العمل العميق بالذكاء الاصطناعي
                 </p>
-                <p className="text-[10.5px] text-[#94A3B8] tabular-nums">
+                <p className="text-[11px] text-[#94A3B8] tabular-nums">
                   تحليل {state.focus.completedBlocks.length} جلسة تركيز مكتملة
                 </p>
               </div>
@@ -304,7 +373,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                       >
                         {win.timeWindow}
                       </span>
-                      <span className="text-[10.5px] text-[#94A3B8] whitespace-nowrap">
+                      <span className="text-[11px] text-[#94A3B8] whitespace-nowrap">
                         {win.periodLabel} · {win.confidence}
                       </span>
                     </div>

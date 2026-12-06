@@ -1,0 +1,1 @@
+# MIZAN Android ProGuard Rules

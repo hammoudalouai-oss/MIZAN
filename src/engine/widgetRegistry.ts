@@ -6,6 +6,7 @@ import { formatPrayerClock, getCurrentTimeBlockInfo } from './prayerEngine';
 import { buildSpacedReviewQueue } from './quranEngine';
 import { applySeasonCalibration } from './seasonEngine';
 import { OCCASION_LABELS, recommendOutfitAndScent } from './wardrobeEngine';
+import { isoToLocalDateKey, localDateKey } from '../utils/dateKey';
 
 export type WidgetAccentTone = 'teal' | 'gold' | 'ocean' | 'slate';
 
@@ -96,7 +97,7 @@ export function resolveSingleWidgetSnapshot(
   state: MizanState,
   now: Date = new Date()
 ): WidgetSnapshot | null {
-  const todayKey = now.toISOString().slice(0, 10);
+  const todayKey = localDateKey(now);
 
   if (widgetId === 'next_prayer') {
     const timeBlock = getCurrentTimeBlockInfo(state.spirit.location, now);
@@ -118,7 +119,7 @@ export function resolveSingleWidgetSnapshot(
   if (widgetId === 'focus_timer') {
     const active = state.focus.activeSession;
     const todayCompleted = state.focus.completedBlocks.filter(
-      (b) => b.completedAt.slice(0, 10) === todayKey
+      (b) => isoToLocalDateKey(b.completedAt) === todayKey
     ).length;
 
     const latestSleep = state.body.sleepLogs[0]?.hours ?? 7;

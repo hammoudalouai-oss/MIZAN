@@ -6,3 +6,13 @@ coverage/
 *.log
 .env*
 !.env.example
+android/.gradle/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/public/
+apps/azm/android/.gradle/
+apps/azm/android/app/build/
+apps/azm/android/local.properties
+apps/azm/android/app/src/main/assets/public/
+apps/azm/android/capacitor-cordova-android-plugins/
+*.apk

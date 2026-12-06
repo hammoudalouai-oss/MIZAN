@@ -5,6 +5,7 @@ import {
   formatPrayerClock,
 } from './prayerEngine';
 import { applySeasonCalibration } from './seasonEngine';
+import { isoToLocalDateKey } from '../utils/dateKey';
 
 export interface BurnoutGuardStatus {
   recommendedCap: number;
@@ -97,7 +98,7 @@ export function adjustDailyFocusCap(
       evt.eventType === 'late_night_risk';
 
     if (isLateHour || isLateTag) {
-      lateNightDates.add(evt.createdAt.slice(0, 10));
+      lateNightDates.add(isoToLocalDateKey(evt.createdAt));
     }
   }
 

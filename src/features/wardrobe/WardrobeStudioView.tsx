@@ -235,7 +235,7 @@ export const WardrobeStudioView: React.FC<WardrobeStudioViewProps> = ({
                 {wardrobe.weather.conditionLabel}
               </span>
             </div>
-            <p className="text-[11px] text-[#64748B] mt-0.5 truncate">
+            <p className="text-[11px] text-[#8191A6] mt-0.5 truncate">
               {wardrobe.weather.source === 'open_meteo'
                 ? 'طقس مباشر · Open-Meteo'
                 : 'وضع محلي · يعمل بدون اتصال'}
@@ -331,7 +331,7 @@ export const WardrobeStudioView: React.FC<WardrobeStudioViewProps> = ({
                       </p>
                     </div>
                   </div>
-                  <span className="text-[11px] text-[#64748B] shrink-0">
+                  <span className="text-[11px] text-[#8191A6] shrink-0">
                     {FORMALITY_LABELS[item.formality]}
                   </span>
                 </div>
@@ -359,7 +359,31 @@ export const WardrobeStudioView: React.FC<WardrobeStudioViewProps> = ({
 
             <p className="text-xs leading-relaxed text-[#CBD5E1] bg-white/[0.025] rounded-2xl p-3 border border-white/[0.05]">
               {recommendation.reason}
+              {wardrobe.weather.tempC <= 18
+                ? ' · نصيحة الطقس: اعتمد تنسيق الطبقات (قميص خفيف + سترة) مع ألوان محايدة متناغمة.'
+                : ' · نصيحة الأناقة: حافظ على قاعدة 3 ألوان كحد أقصى وتجنب تكرار طقم الأمس.'}
             </p>
+
+            {/* Barber & Grooming Cadence Summary */}
+            <div className="rounded-2xl bg-[#0B0F14]/65 border border-white/[0.06] p-3 text-[11px] text-[#94A3B8] flex flex-wrap items-center justify-between gap-2">
+              <span>
+                الحلاقة:{' '}
+                <strong className="text-[#CBD5E1]">
+                  {wardrobe.lastHaircutAt
+                    ? `منذ ${Math.max(0, Math.floor((Date.now() - new Date(wardrobe.lastHaircutAt).getTime()) / 86400_000))} يوم`
+                    : 'كل 21 يوم'}
+                </strong>
+              </span>
+              <span>
+                اللحية:{' '}
+                <strong className="text-[#CBD5E1]">
+                  {wardrobe.lastBeardTrimAt
+                    ? `منذ ${Math.max(0, Math.floor((Date.now() - new Date(wardrobe.lastBeardTrimAt).getTime()) / 86400_000))} يوم`
+                    : 'كل 5 أيام'}
+                </strong>
+              </span>
+              <span className="text-[#2DD4BF]">حدّثها بالأمر الذكي في «اليوم»</span>
+            </div>
 
             <button
               type="button"
@@ -501,7 +525,7 @@ export const WardrobeStudioView: React.FC<WardrobeStudioViewProps> = ({
               onChange={(e) => setClothName(e.target.value)}
               placeholder="الاسم (مثال: قميص كتان أبيض)"
               required
-              className="w-full min-h-[44px] rounded-xl bg-[#131A22] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none focus:border-[#2DD4BF]/60"
+              className="w-full min-h-[44px] rounded-xl bg-[#131A22] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6] focus:outline-none focus:border-[#2DD4BF]/60"
             />
 
             <div className="grid grid-cols-2 gap-2">
@@ -522,7 +546,7 @@ export const WardrobeStudioView: React.FC<WardrobeStudioViewProps> = ({
                 value={clothColor}
                 onChange={(e) => setClothColor(e.target.value)}
                 placeholder="اللون (كحلي، أبيض...)"
-                className="min-h-[44px] rounded-xl bg-[#131A22] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none"
+                className="min-h-[44px] rounded-xl bg-[#131A22] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6] focus:outline-none"
               />
             </div>
 
@@ -611,7 +635,7 @@ export const WardrobeStudioView: React.FC<WardrobeStudioViewProps> = ({
               onChange={(e) => setScentName(e.target.value)}
               placeholder="اسم العطر"
               required
-              className="w-full min-h-[44px] rounded-xl bg-[#131A22] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none focus:border-[#E5B869]/60"
+              className="w-full min-h-[44px] rounded-xl bg-[#131A22] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6] focus:outline-none focus:border-[#E5B869]/60"
             />
 
             <select
@@ -648,7 +672,7 @@ export const WardrobeStudioView: React.FC<WardrobeStudioViewProps> = ({
         {inventoryTab === 'clothes' && (
           <div className="space-y-2.5">
             {wardrobe.items.length === 0 ? (
-              <p className="text-xs text-[#64748B] text-center py-4">
+              <p className="text-xs text-[#8191A6] text-center py-4">
                 لا توجد قطع مضافة بعد — أضف قطعتك الأولى أو جرّب البيانات التجريبية من الإعدادات.
               </p>
             ) : (
@@ -714,7 +738,7 @@ export const WardrobeStudioView: React.FC<WardrobeStudioViewProps> = ({
         {inventoryTab === 'scents' && (
           <div className="space-y-2.5">
             {wardrobe.scents.length === 0 ? (
-              <p className="text-xs text-[#64748B] text-center py-4">
+              <p className="text-xs text-[#8191A6] text-center py-4">
                 لا توجد عطور مضافة بعد — أضف عطراً لترشيحه تلقائياً مع الطقس والمناسبة.
               </p>
             ) : (
@@ -736,7 +760,7 @@ export const WardrobeStudioView: React.FC<WardrobeStudioViewProps> = ({
                       </p>
                     </div>
                   </div>
-                  <span className="text-[11px] text-[#64748B] tabular-nums shrink-0">
+                  <span className="text-[11px] text-[#8191A6] tabular-nums shrink-0">
                     {scent.wearCount} استخدام
                   </span>
                 </div>

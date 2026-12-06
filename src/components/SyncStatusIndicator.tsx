@@ -106,7 +106,7 @@ export const SyncStatusIndicator: React.FC<SyncStatusIndicatorProps> = ({
       </div>
 
       <div className="text-left shrink-0">
-        <p className="text-[11px] text-[#64748B]">آخر حفظ</p>
+        <p className="text-[11px] text-[#8191A6]">آخر حفظ</p>
         <p className="text-xs font-medium text-[#CBD5E1] tabular-nums mt-0.5">
           {formatSyncClock(syncState.lastSyncedAt)}
         </p>

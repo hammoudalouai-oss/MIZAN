@@ -140,8 +140,10 @@ export const ClarityMirror: React.FC<ClarityMirrorProps> = ({
 
     let rafId = 0;
     let lastReactSync = 0;
+    let paused = typeof document !== 'undefined' && document.hidden;
 
     const renderFrame = (timestamp: number) => {
+      if (paused) return;
       const target = targetClarityRef.current;
       const diff = target - currentClarityRef.current;
 
@@ -279,11 +281,35 @@ export const ClarityMirror: React.FC<ClarityMirrorProps> = ({
         ripplesRef.current = activeRipples;
       }
 
-      rafId = requestAnimationFrame(renderFrame);
+      if (!paused) {
+        rafId = requestAnimationFrame(renderFrame);
+      }
     };
 
-    rafId = requestAnimationFrame(renderFrame);
-    return () => cancelAnimationFrame(rafId);
+    const handleVisibilityChange = () => {
+      if (typeof document === 'undefined') return;
+      paused = document.hidden;
+      if (!paused) {
+        cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(renderFrame);
+      } else {
+        cancelAnimationFrame(rafId);
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    if (!paused) {
+      rafId = requestAnimationFrame(renderFrame);
+    }
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+    };
   }, [size]);
 
   const visual = getClarityVisualProfile(smoothClarity);

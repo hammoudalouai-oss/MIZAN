@@ -1,6 +1,11 @@
 import { createRoot } from 'react-dom/client';
+import { MotionConfig } from 'motion/react';
 import App from './App.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
+import { initPwaInstallListener } from './services/pwaInstallService';
+
+initPwaInstallListener();
 
 // Tier 1 Google Maps Platform Demo Key Quota Defense
 (window as Window & { gm_authFailure?: () => void }).gm_authFailure = () => {
@@ -16,4 +21,10 @@ console.error = (...args: unknown[]) => {
   }
 };
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  <MotionConfig reducedMotion="user">
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
+  </MotionConfig>
+);

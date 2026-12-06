@@ -243,7 +243,7 @@ export const GhostCamera: React.FC<GhostCameraProps> = ({
           </div>
 
           {baselinePhoto && (
-            <div className="absolute top-3 right-3 rounded-lg bg-[#0B0F14]/80 px-2.5 py-1 text-[10.5px] text-[#E5B869]">
+            <div className="absolute top-3 right-3 rounded-lg bg-[#0B0F14]/80 px-2.5 py-1 text-[11px] text-[#E5B869]">
               تطابق الشبح 35% مفعّل
             </div>
           )}
@@ -384,10 +384,10 @@ export const GhostCamera: React.FC<GhostCameraProps> = ({
               </button>
             )}
 
-            <span className="absolute top-2 right-2 rounded-md bg-[#0B0F14]/75 px-2 py-0.5 text-[10px] text-[#94A3B8]">
+            <span className="absolute top-2 right-2 rounded-md bg-[#0B0F14]/75 px-2 py-0.5 text-[11px] text-[#94A3B8]">
               الأساس
             </span>
-            <span className="absolute top-2 left-2 rounded-md bg-[#0B0F14]/75 px-2 py-0.5 text-[10px] text-[#2DD4BF]">
+            <span className="absolute top-2 left-2 rounded-md bg-[#0B0F14]/75 px-2 py-0.5 text-[11px] text-[#2DD4BF]">
               الأحدث
             </span>
           </div>
@@ -407,7 +407,7 @@ export const GhostCamera: React.FC<GhostCameraProps> = ({
       {/* Local Gallery Strip (Blurred by Default when hidden) */}
       {categoryPhotos.length > 0 && (
         <div className="pt-2 border-t border-white/[0.06] space-y-2">
-          <p className="text-[11px] text-[#64748B]">
+          <p className="text-[11px] text-[#8191A6]">
             صور {CATEGORY_LABELS[category]} المحفوظة ({categoryPhotos.length})
           </p>
           <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
@@ -424,7 +424,7 @@ export const GhostCamera: React.FC<GhostCameraProps> = ({
                   }`}
                 />
                 {photo.isBaseline && (
-                  <span className="absolute bottom-1 right-1 rounded bg-[#0B0F14]/80 px-1 text-[9px] text-[#E5B869]">
+                  <span className="absolute bottom-1 right-1 rounded bg-[#0B0F14]/80 px-1 text-[11px] text-[#E5B869]">
                     أساس
                   </span>
                 )}

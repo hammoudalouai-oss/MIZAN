@@ -8,6 +8,7 @@ import {
   calculatePrayerSchedule,
   formatPrayerClock,
   getCurrentTimeBlockInfo,
+  getHijriFastingNote,
   getLocalDateKeyForLocation,
   getVisiblePrayersForMode,
 } from '../../engine/prayerEngine';
@@ -51,6 +52,7 @@ export const PrayerBlockCard: React.FC<PrayerBlockCardProps> = ({
   const dateKey = getLocalDateKeyForLocation(spirit.location, now);
   const schedule = calculatePrayerSchedule(spirit.location, now);
   const timeBlock = getCurrentTimeBlockInfo(spirit.location, now);
+  const hijriFastingNote = getHijriFastingNote(now);
   const todayRecords = spirit.dailyLogs[dateKey]?.records ?? {};
 
   const visiblePrayers = getVisiblePrayersForMode(
@@ -84,7 +86,7 @@ export const PrayerBlockCard: React.FC<PrayerBlockCardProps> = ({
   };
 
   return (
-    <section className="mizan-card rounded-3xl p-5 space-y-4">
+    <section className="mizan-card rounded-3xl p-6 space-y-5">
       {/* Live Islamic Time Block Header + Next Prayer Countdown */}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -95,7 +97,10 @@ export const PrayerBlockCard: React.FC<PrayerBlockCardProps> = ({
           <h2 className="text-[15px] font-semibold text-[#F8FAFC] mt-0.5 truncate">
             {timeBlock.title}
           </h2>
-          <p className="text-xs text-[#64748B] mt-0.5 truncate">{timeBlock.rangeLabel}</p>
+          <p className="text-xs text-[#8191A6] mt-0.5 truncate">{timeBlock.rangeLabel}</p>
+          {hijriFastingNote && (
+            <p className="text-[11px] text-[#E5B869] mt-1">{hijriFastingNote}</p>
+          )}
         </div>
 
         <div className="shrink-0 text-left">
@@ -116,6 +121,13 @@ export const PrayerBlockCard: React.FC<PrayerBlockCardProps> = ({
           className="h-full rounded-full bg-gradient-to-l from-[#2DD4BF] to-[#E5B869]/80 transition-all duration-700"
         />
       </div>
+
+      {/* #10 Ethical Real-Time Window & Calm Norm Benchmark */}
+      {timeBlock.progressPercent >= 70 && (
+        <p className="text-[11px] text-[#E5B869] bg-[#E5B869]/[0.08] border border-[#E5B869]/20 rounded-xl px-3 py-1.5">
+          نافذة {timeBlock.title} توشك على الانتهاء — معظم الملتزمين يثبّتون صلاتهم وخطوتهم الآن قبل الأذان.
+        </p>
+      )}
 
       {/* Prayer Check-In Strip (Silent Escalation vs 5-Prayer Timeline) */}
       <div className="space-y-2.5">
@@ -178,7 +190,7 @@ export const PrayerBlockCard: React.FC<PrayerBlockCardProps> = ({
 
         {/* Horizontal Prayer Pill/Timeline Bar */}
         <div
-          className={`grid gap-2 ${
+          className={`grid gap-2.5 ${
             visiblePrayers.length === 1
               ? 'grid-cols-1'
               : visiblePrayers.length <= 3
@@ -202,7 +214,7 @@ export const PrayerBlockCard: React.FC<PrayerBlockCardProps> = ({
                   hapticsService.selection();
                   setSelectedPrayer(isSelected ? null : pKey);
                 }}
-                className={`min-h-[58px] rounded-2xl px-2 py-2 flex flex-col items-center justify-center gap-0.5 transition-all active:scale-95 ${
+                className={`min-h-[64px] rounded-2xl px-2 py-2.5 flex flex-col items-center justify-center gap-1 transition-all active:scale-95 ${
                   isSelected
                     ? 'bg-[#E5B869]/18 border border-[#E5B869]/60 text-[#F8FAFC]'
                     : isDone
@@ -222,7 +234,7 @@ export const PrayerBlockCard: React.FC<PrayerBlockCardProps> = ({
                     {PRAYER_LABELS[pKey]}
                   </span>
                 </div>
-                <span className="text-[10.5px] text-[#94A3B8] tabular-nums">{clockStr}</span>
+                <span className="text-[11px] text-[#94A3B8] tabular-nums">{clockStr}</span>
               </button>
             );
           })}
@@ -250,7 +262,7 @@ export const PrayerBlockCard: React.FC<PrayerBlockCardProps> = ({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 4 }}
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="mt-2 rounded-2xl bg-[#0B0F14]/90 border border-white/[0.08] p-3.5 space-y-2.5"
+              className="mt-3 rounded-2xl bg-[#0B0F14]/90 border border-white/[0.07] p-4 space-y-3"
             >
               <div className="flex items-center justify-between">
                 <p className="text-xs font-semibold text-[#F8FAFC]">
@@ -260,7 +272,7 @@ export const PrayerBlockCard: React.FC<PrayerBlockCardProps> = ({
                   type="button"
                   onClick={() => setSelectedPrayer(null)}
                   aria-label="إغلاق"
-                  className="h-7 w-7 flex items-center justify-center rounded-lg text-[#64748B] hover:text-[#CBD5E1]"
+                  className="h-7 w-7 flex items-center justify-center rounded-lg text-[#8191A6] hover:text-[#CBD5E1]"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -288,8 +300,8 @@ export const PrayerBlockCard: React.FC<PrayerBlockCardProps> = ({
                         {opt.label}
                       </span>
                       <span
-                        className={`text-[10.5px] mt-0.5 tabular-nums ${
-                          isMissedOpt ? 'text-[#64748B]' : 'text-[#2DD4BF]'
+                        className={`text-[11px] mt-0.5 tabular-nums ${
+                          isMissedOpt ? 'text-[#8191A6]' : 'text-[#2DD4BF]'
                         }`}
                       >
                         {opt.sublabel}

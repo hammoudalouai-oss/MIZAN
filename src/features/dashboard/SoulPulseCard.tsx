@@ -28,9 +28,9 @@ export const SoulPulseCard: React.FC<SoulPulseCardProps> = ({
 
   return (
     <section
-      aria-label="نبض الروح اليومي"
+      aria-label="مزاجك اليوم"
       data-testid="soul-pulse-card"
-      className="mizan-card rounded-3xl p-4 space-y-3 border border-white/[0.08]"
+      className="mizan-card rounded-3xl p-6 space-y-4 border border-white/[0.06]"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -39,10 +39,10 @@ export const SoulPulseCard: React.FC<SoulPulseCardProps> = ({
           </div>
           <div className="min-w-0">
             <h2 className="text-xs font-semibold text-[#F8FAFC] truncate">
-              نبض الروح · ختام اليوم
+              كيف حالك اليوم؟
             </h2>
-            <p className="text-[10.5px] text-[#94A3B8] truncate">
-              كيف تصف حال قلبك وطاقتك الآن؟
+            <p className="text-[11px] text-[#94A3B8] truncate">
+              اختر شعورك الحالي في ثانية
             </p>
           </div>
         </div>
@@ -71,13 +71,13 @@ export const SoulPulseCard: React.FC<SoulPulseCardProps> = ({
         type="text"
         value={noteDraft}
         onChange={(e) => setNoteDraft(e.target.value)}
-        placeholder="خاطرة قصيرة لنهاية اليوم (اختياري)..."
-        aria-label="خاطرة قصيرة لنهاية اليوم"
-        className="w-full h-11 rounded-xl bg-[#0B0F14]/80 border border-white/[0.07] px-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B] outline-none focus:border-[#2DD4BF]/50"
+        placeholder="اكتب ملاحظة قصيرة عن يومك (اختياري)..."
+        aria-label="ملاحظة قصيرة عن يومك"
+        className="w-full h-11 rounded-xl bg-[#0B0F14]/80 border border-white/[0.07] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6] outline-none focus:border-[#2DD4BF]/50"
       />
 
       {/* 5-Mood Tactile Emoji Picker */}
-      <div className="grid grid-cols-5 gap-1.5" role="group" aria-label="اختر مزاج نبض الروح">
+      <div className="grid grid-cols-5 gap-2" role="group" aria-label="اختر مزاج نبض الروح">
         {SOUL_PULSE_MOODS.map((mood) => {
           const isSelected = todayPulse?.moodId === mood.id;
           return (
@@ -93,7 +93,7 @@ export const SoulPulseCard: React.FC<SoulPulseCardProps> = ({
                   setNoteDraft('');
                 }
               }}
-              className={`min-h-[68px] rounded-2xl px-1 py-2 flex flex-col items-center justify-center gap-1 transition-all active:scale-95 ${
+              className={`min-h-[72px] rounded-2xl px-1 py-2.5 flex flex-col items-center justify-center gap-1.5 transition-all active:scale-95 ${
                 isSelected
                   ? 'liquid-glass-active border-[#2DD4BF]/55 text-[#F8FAFC] shadow-[0_0_18px_rgba(45,212,191,0.20)]'
                   : 'liquid-glass-row text-[#CBD5E1] hover:border-white/[0.16]'
@@ -102,7 +102,7 @@ export const SoulPulseCard: React.FC<SoulPulseCardProps> = ({
               <span className="text-xl leading-none" aria-hidden="true">
                 {mood.emoji}
               </span>
-              <span className="text-[10.5px] font-medium leading-tight whitespace-nowrap">
+              <span className="text-[11px] font-medium leading-tight whitespace-nowrap">
                 {mood.label}
               </span>
             </button>
@@ -118,12 +118,12 @@ export const SoulPulseCard: React.FC<SoulPulseCardProps> = ({
           <span className="text-[#CBD5E1] truncate">
             {selectedMeta.emoji} {selectedMeta.subtitle}
           </span>
-          <span className="text-[#64748B] whitespace-nowrap shrink-0">
+          <span className="text-[#8191A6] whitespace-nowrap shrink-0">
             سُجّل في الأحداث
           </span>
         </div>
       ) : (
-        <p className="text-[10.5px] text-[#64748B]">
+        <p className="text-[11px] text-[#8191A6]">
           ضغطة واحدة تسجل نبض روحك في سجل الحياة وتحدّث مؤشر الصفاء اليومي.
         </p>
       )}

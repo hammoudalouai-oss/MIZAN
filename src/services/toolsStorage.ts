@@ -1,3 +1,5 @@
+import { localDateKey } from '../utils/dateKey';
+
 export interface GratitudeEntry {
   id: string;
   text: string;
@@ -59,7 +61,7 @@ export function createDefaultToolsSuiteState(todayKey: string): ToolsSuiteState 
 }
 
 export const toolsStorage = {
-  load(todayKey: string = new Date().toISOString().slice(0, 10)): ToolsSuiteState {
+  load(todayKey: string = localDateKey()): ToolsSuiteState {
     const fallback = createDefaultToolsSuiteState(todayKey);
     if (typeof window === 'undefined') return fallback;
     try {

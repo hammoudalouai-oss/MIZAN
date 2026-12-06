@@ -30,7 +30,25 @@ import {
 import {
   buildComprehensiveMizanContext,
   buildFullSemanticSearchCorpus,
+  buildIntentScopedContext,
 } from '../../engine/aiContextEngine';
+import {
+  authFetch,
+  getApiBaseUrl,
+  getGeminiApiKey,
+  hasConfiguredRemoteBackend,
+  isLocalApkHost,
+  openLiveSocket,
+  resolveApiUrl,
+  setGeminiApiKey,
+} from '../../services/apiClient';
+import {
+  runSmartChat,
+  runSmartDecision,
+  runSmartDocAnalysis,
+  runSmartFullAudit,
+  runSmartSemanticSearch,
+} from '../../services/localAiEngine';
 import { firebaseService, type CloudNote } from '../../services/firebaseService';
 import { hapticsService } from '../../services/hapticsService';
 import { toolsStorage } from '../../services/toolsStorage';
@@ -193,35 +211,13 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
     setAuditError(null);
 
     try {
-      const res = await fetch('/api/ai/full-audit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userName: state.profile?.name || 'صديقي',
-          totalDataPoints: comprehensiveContext.coverageStats.totalDataPoints,
-          connectedModulesCount: comprehensiveContext.coverageStats.connectedModulesCount,
-          fullAppContext: comprehensiveContext.fullMarkdownReport,
-        }),
+      const nextReport = await runSmartFullAudit({
+        state,
+        userName: state.profile?.name || 'صديقي',
+        totalDataPoints: comprehensiveContext.coverageStats.totalDataPoints,
+        connectedModulesCount: comprehensiveContext.coverageStats.connectedModulesCount,
+        fullAppContext: comprehensiveContext.fullMarkdownReport,
       });
-      const data = (await res.json()) as Partial<FullAuditReport> & { error?: string };
-      if (!res.ok || !data.overallSynthesis) {
-        throw new Error(data.error || 'تعذر إجراء التحليل الشامل لجميع البيانات.');
-      }
-
-      const nextReport: FullAuditReport = {
-        model: data.model || 'gemini-4-hydrogen',
-        generatedAt: data.generatedAt || new Date().toISOString(),
-        totalDataPoints:
-          data.totalDataPoints ?? comprehensiveContext.coverageStats.totalDataPoints,
-        connectedModulesCount:
-          data.connectedModulesCount ??
-          comprehensiveContext.coverageStats.connectedModulesCount,
-        overallSynthesis: data.overallSynthesis,
-        balanceVerdict: data.balanceVerdict || '',
-        crossDomainPatterns: data.crossDomainPatterns || [],
-        blindSpots: data.blindSpots || [],
-        actionPlan7Days: data.actionPlan7Days || [],
-      };
       setAuditReport(nextReport);
       try {
         localStorage.setItem('mizan:v1:full_ai_audit', JSON.stringify(nextReport));
@@ -230,7 +226,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
       }
       hapticsService.success();
     } catch (err) {
-      setAuditError(err instanceof Error ? err.message : 'تعذر الاتصال بمحرك التحليل الشامل.');
+      setAuditError(err instanceof Error ? err.message : 'تعذر إجراء التحليل الشامل لجميع البيانات.');
     } finally {
       setAuditLoading(false);
     }
@@ -264,8 +260,8 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
     });
   }, [messages, chatLoading]);
 
-  const handleSendChat = async () => {
-    const text = chatInput.trim();
+  const handleSendChat = async (overrideText?: string) => {
+    const text = (overrideText ?? chatInput).trim();
     if (!text || chatLoading) return;
     hapticsService.light();
     setChatError(null);
@@ -277,37 +273,31 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
     };
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
-    setChatInput('');
+    if (!overrideText) setChatInput('');
     setChatLoading(true);
 
     try {
-      const res = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: chatModel,
-          thinkingLevel,
-          contextSummary: includeMizanContext ? comprehensiveContext.compactSummary : undefined,
-          fullAppContext: includeMizanContext
-            ? comprehensiveContext.fullMarkdownReport
-            : undefined,
-          messages: nextHistory
-            .filter((m) => m.id !== 'welcome')
-            .map((m) => ({ role: m.role, text: m.text })),
-        }),
+      const scoped = includeMizanContext
+        ? buildIntentScopedContext(text, state, toolsState, cloudNotes)
+        : null;
+      const data = await runSmartChat({
+        model: chatModel,
+        thinkingLevel,
+        contextSummary: scoped ? scoped.contextText : undefined,
+        fullAppContext: scoped ? scoped.contextText : undefined,
+        messages: nextHistory
+          .filter((m) => m.id !== 'welcome')
+          .map((m) => ({ role: m.role, text: m.text })),
+        state,
       });
-      const data = (await res.json()) as { reply?: string; model?: string; error?: string };
-      if (!res.ok || !data.reply) {
-        throw new Error(data.error || 'تعذر الحصول على رد من الخادم.');
-      }
 
       setMessages((prev) => [
         ...prev,
         {
           id: `m_${Date.now()}`,
           role: 'model',
-          text: data.reply!,
-          modelLabel: data.model || chatModel,
+          text: data.reply,
+          modelLabel: data.modelLabel,
         },
       ]);
       hapticsService.success();
@@ -455,8 +445,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
       outputCtxRef.current = outputCtx;
       nextStartTimeRef.current = 0;
 
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws/live?voice=${voiceName}`);
+      const ws = await openLiveSocket(voiceName);
       wsRef.current = ws;
 
       ws.onmessage = (event) => {
@@ -632,23 +621,15 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
               .filter(Boolean)
           : undefined;
 
-      const res = await fetch('/api/ai/decide', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          input: decisionInput,
-          questionType: decisionType,
-          instructions: decisionInstructions,
-          choiceCriteria: decisionType === 'choice' ? choiceCriteria : undefined,
-          scoreCriteria,
-        }),
+      const answer = await runSmartDecision({
+        input: decisionInput,
+        questionType: decisionType,
+        instructions: decisionInstructions,
+        choiceCriteria: decisionType === 'choice' ? choiceCriteria : undefined,
+        scoreCriteria,
       });
-      const data = (await res.json()) as { answer?: DecisionAnswerPayload; error?: string };
-      if (!res.ok || !data.answer) {
-        throw new Error(data.error || 'تعذر حساب القرار.');
-      }
 
-      setDecisionResult(data.answer);
+      setDecisionResult(answer);
       hapticsService.success();
     } catch (err) {
       setDecisionError(err instanceof Error ? err.message : 'فشل الاتصال بمحرك القرارات.');
@@ -678,23 +659,11 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
     setSearchError(null);
 
     try {
-      const res = await fetch('/api/ai/embed-match', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query: q,
-          candidates: searchCorpus,
-        }),
+      const results = await runSmartSemanticSearch({
+        query: q,
+        candidates: searchCorpus,
       });
-      const data = (await res.json()) as {
-        results?: SearchMatchResult[];
-        error?: string;
-      };
-      if (!res.ok || !data.results) {
-        throw new Error(data.error || 'تعذر تنفيذ المطابقة الدلالية.');
-      }
-
-      setSearchResults(data.results.slice(0, 8));
+      setSearchResults(results.slice(0, 8));
       hapticsService.success();
     } catch (err) {
       setSearchError(err instanceof Error ? err.message : 'حدث خطأ في البحث الذكي.');
@@ -762,22 +731,14 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
     setDocResult(null);
 
     try {
-      const res = await fetch('/api/ai/analyze-doc', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fileName: docFile.name,
-          mimeType: docFile.mimeType,
-          base64Data: docFile.base64Data,
-          task: docTask,
-          question: docQuestion.trim(),
-        }),
+      const analysis = await runSmartDocAnalysis({
+        fileName: docFile.name,
+        mimeType: docFile.mimeType,
+        base64Data: docFile.base64Data,
+        task: docTask,
+        question: docQuestion.trim(),
       });
-      const data = (await res.json()) as { analysis?: string; error?: string };
-      if (!res.ok || !data.analysis) {
-        throw new Error(data.error || 'تعذر تحليل المستند.');
-      }
-      setDocResult(data.analysis);
+      setDocResult(analysis);
       hapticsService.success();
     } catch (err) {
       setDocError(err instanceof Error ? err.message : 'فشل تحليل المستند.');
@@ -825,7 +786,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
   useEffect(() => {
     if (activeTool !== 'mcp') return;
     let active = true;
-    void fetch('/api/mcp/info')
+    void fetch(resolveApiUrl('/api/mcp/info'))
       .then((r) => r.json())
       .then(
         (data: {
@@ -912,7 +873,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
     }
 
     try {
-      const res = await fetch('/mcp', {
+      const res = await authFetch('/mcp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -955,7 +916,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
     setRemoteMcpResult(null);
 
     try {
-      const res = await fetch('/api/ai/mcp-run', {
+      const res = await authFetch('/api/ai/mcp-run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -986,48 +947,175 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
     }
   };
 
-  const subTabs: Array<{
-    id: AiToolTab;
+  const primaryGroups: Array<{
+    id: 'audit' | 'advisor' | 'research' | 'mcp';
     label: string;
     icon: React.ComponentType<{ className?: string }>;
+    defaultTool: AiToolTab;
+    members: AiToolTab[];
   }> = [
-    { id: 'audit', label: 'تحليل شامل', icon: Database },
-    { id: 'chat', label: 'المستشار', icon: MessageSquareText },
-    { id: 'voice', label: 'صوت حي', icon: Mic },
-    { id: 'decide', label: 'المُقرِّر', icon: Scale },
-    { id: 'search', label: 'بحث دلالي', icon: Search },
-    { id: 'docs', label: 'الملفات', icon: FileSearch },
-    { id: 'mcp', label: 'MCP', icon: Plug },
+    { id: 'audit', label: 'تحليل شامل', icon: Database, defaultTool: 'audit', members: ['audit'] },
+    { id: 'advisor', label: 'المستشار', icon: MessageSquareText, defaultTool: 'chat', members: ['chat', 'voice'] },
+    { id: 'research', label: 'المُقرِّر والبحث', icon: Scale, defaultTool: 'decide', members: ['decide', 'search', 'docs'] },
+    { id: 'mcp', label: 'MCP', icon: Plug, defaultTool: 'mcp', members: ['mcp'] },
   ];
+
+  const [geminiKeyDraft, setGeminiKeyDraft] = useState(() => getGeminiApiKey());
+  const [showKeyBox, setShowKeyBox] = useState(false);
+
+  const activeGroup =
+    primaryGroups.find((g) => g.members.includes(activeTool))?.id ?? 'audit';
+
+  const aiModeBadge = getGeminiApiKey()
+    ? 'متصل بمفتاح Gemini المباشر'
+    : hasConfiguredRemoteBackend()
+      ? 'متصل بخادم ميزان'
+      : 'المساعد المحلي الذكي (يعمل بدون نت)';
 
   return (
     <div className="space-y-4 pb-4">
-      {/* Studio Sub-Navigation (Liquid Glass Horizontal Dock) */}
-      <div className="liquid-glass-pill p-1.5 rounded-2xl flex items-center gap-1 overflow-x-auto no-scrollbar">
-        {subTabs.map((t) => {
-          const Icon = t.icon;
-          const active = activeTool === t.id;
-          return (
+      <div className="rounded-2xl bg-[#0F172A]/90 border border-white/[0.08] px-4 py-3 text-xs text-[#F8FAFC] space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-semibold text-[#2DD4BF] truncate">{aiModeBadge}</p>
+            <p className="text-[11px] text-[#94A3B8] mt-0.5">
+              {getGeminiApiKey()
+                ? 'يعمل مباشرة عبر Gemini 3.5 Flash Lite على جهازك.'
+                : isLocalApkHost() && !getApiBaseUrl()
+                  ? 'المحادثة والتحليل والبحث يعملون محلياً فوراً. أضف مفتاح Gemini لردود سحابية أعمق.'
+                  : 'إذا تعذر الخادم، ينتقل تلقائياً للمساعد المحلي الذكي.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowKeyBox((v) => !v)}
+            className="shrink-0 min-h-[34px] px-3 rounded-xl bg-white/[0.06] border border-white/[0.1] text-[11px] font-medium text-[#E5B869]"
+          >
+            {showKeyBox ? 'إخفاء' : getGeminiApiKey() ? 'تعديل المفتاح' : 'إضافة مفتاح'}
+          </button>
+        </div>
+
+        {showKeyBox && (
+          <div className="flex items-center gap-2 pt-1">
+            <input
+              type="password"
+              dir="ltr"
+              value={geminiKeyDraft}
+              onChange={(e) => setGeminiKeyDraft(e.target.value)}
+              placeholder="AIza..."
+              className="flex-1 h-10 rounded-xl bg-[#0B0F14] border border-white/[0.1] px-3 text-xs font-mono text-[#F8FAFC] placeholder:text-[#8191A6] outline-none focus:border-[#2DD4BF]/50"
+            />
             <button
-              key={t.id}
               type="button"
-              data-testid={`ai-tab-${t.id}`}
               onClick={() => {
                 hapticsService.selection();
-                setActiveTool(t.id);
+                const saved = setGeminiApiKey(geminiKeyDraft);
+                setGeminiKeyDraft(saved);
+                setShowKeyBox(false);
               }}
-              className={`min-h-[46px] min-w-[68px] flex-1 rounded-xl text-[10px] font-semibold flex flex-col items-center justify-center gap-1 transition-all px-2 whitespace-nowrap shrink-0 ${
+              className="min-h-[40px] px-3.5 rounded-xl bg-[#2DD4BF] text-[#0B0F14] text-xs font-semibold shrink-0"
+            >
+              حفظ
+            </button>
+          </div>
+        )}
+      </div>
+      {/* Studio Primary Navigation (4 Calm Categories) */}
+      <div className="liquid-glass-pill p-1.5 rounded-2xl grid grid-cols-4 gap-1">
+        {primaryGroups.map((g) => {
+          const Icon = g.icon;
+          const active = activeGroup === g.id;
+          return (
+            <button
+              key={g.id}
+              type="button"
+              data-testid={`ai-tab-${g.defaultTool}`}
+              onClick={() => {
+                hapticsService.selection();
+                if (!g.members.includes(activeTool)) {
+                  setActiveTool(g.defaultTool);
+                }
+              }}
+              className={`min-h-[46px] rounded-xl text-[11px] font-semibold flex flex-col items-center justify-center gap-1 transition-all px-1.5 whitespace-nowrap ${
                 active
                   ? 'liquid-glass-active text-[#2DD4BF]'
                   : 'text-[#94A3B8] hover:text-[#CBD5E1]'
               }`}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{t.label}</span>
+              <span className="truncate">{g.label}</span>
             </button>
           );
         })}
       </div>
+
+      {/* Contextual Sub-Modes */}
+      {activeGroup === 'advisor' && (
+        <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[#0B0F14]/70 p-1 border border-white/[0.06]">
+          {(
+            [
+              { id: 'chat', label: 'المستشار النصي', icon: MessageSquareText },
+              { id: 'voice', label: 'محادثة صوتية حية', icon: Mic },
+            ] as const
+          ).map((sub) => {
+            const SubIcon = sub.icon;
+            const active = activeTool === sub.id;
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                data-testid={`ai-tab-${sub.id}`}
+                onClick={() => {
+                  hapticsService.selection();
+                  setActiveTool(sub.id);
+                }}
+                className={`min-h-[38px] rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                  active
+                    ? 'bg-[#2DD4BF]/15 border border-[#2DD4BF]/40 text-[#2DD4BF]'
+                    : 'text-[#94A3B8] hover:text-[#CBD5E1]'
+                }`}
+              >
+                <SubIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{sub.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {activeGroup === 'research' && (
+        <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-[#0B0F14]/70 p-1 border border-white/[0.06]">
+          {(
+            [
+              { id: 'decide', label: 'المُقرِّر', icon: Scale },
+              { id: 'search', label: 'بحث دلالي', icon: Search },
+              { id: 'docs', label: 'الملفات', icon: FileSearch },
+            ] as const
+          ).map((sub) => {
+            const SubIcon = sub.icon;
+            const active = activeTool === sub.id;
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                data-testid={`ai-tab-${sub.id}`}
+                onClick={() => {
+                  hapticsService.selection();
+                  setActiveTool(sub.id);
+                }}
+                className={`min-h-[38px] rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                  active
+                    ? 'bg-[#E5B869]/15 border border-[#E5B869]/40 text-[#E5B869]'
+                    : 'text-[#94A3B8] hover:text-[#CBD5E1]'
+                }`}
+              >
+                <SubIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{sub.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* ======================================= */}
       {/* TAB 0: Holistic All-Data AI Analysis    */}
@@ -1083,7 +1171,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                 className="rounded-2xl bg-white/[0.03] border border-white/[0.07] px-2.5 py-2 space-y-0.5"
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-[10.5px] font-medium text-[#E2E8F0] truncate">
+                  <span className="text-[11px] font-medium text-[#E2E8F0] truncate">
                     {dom.label}
                   </span>
                   <span
@@ -1092,7 +1180,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                     }`}
                   />
                 </div>
-                <p className="text-[10px] text-[#94A3B8] tabular-nums truncate">
+                <p className="text-[11px] text-[#94A3B8] tabular-nums truncate">
                   {dom.countLabel}
                 </p>
               </div>
@@ -1114,7 +1202,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                     <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>الخلاصة التنفيذية</span>
                   </span>
-                  <span className="text-[10.5px] text-[#E5B869] font-medium">
+                  <span className="text-[11px] text-[#E5B869] font-medium">
                     {auditReport.balanceVerdict}
                   </span>
                 </div>
@@ -1137,7 +1225,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                           <span className="text-xs font-semibold text-[#F8FAFC]">
                             {pat.title}
                           </span>
-                          <span className="text-[10.5px] text-[#2DD4BF] shrink-0">
+                          <span className="text-[11px] text-[#2DD4BF] shrink-0">
                             {pat.domains}
                           </span>
                         </div>
@@ -1184,7 +1272,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                           <span className="text-[11px] font-semibold text-[#E5B869]">
                             {step.domain}
                           </span>
-                          <span className="text-[10.5px] text-[#2DD4BF]">{step.impact}</span>
+                          <span className="text-[11px] text-[#2DD4BF]">{step.impact}</span>
                         </div>
                         <p className="text-xs text-[#F8FAFC] leading-relaxed">{step.action}</p>
                       </div>
@@ -1193,7 +1281,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                 </div>
               )}
 
-              <p className="text-[10.5px] text-[#64748B] tabular-nums">
+              <p className="text-[11px] text-[#8191A6] tabular-nums">
                 عبر {auditReport.model} · تحليل {auditReport.totalDataPoints} نقطة بيانات
               </p>
             </div>
@@ -1219,7 +1307,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
               </div>
               <div>
                 <h2 className="text-sm font-semibold text-[#F8FAFC]">مستشار مِيزَان الشامل</h2>
-                <p className="text-[10.5px] text-[#94A3B8] tabular-nums">
+                <p className="text-[11px] text-[#94A3B8] tabular-nums">
                   متصل بـ {comprehensiveContext.coverageStats.connectedModulesCount} مسارات و{' '}
                   {comprehensiveContext.coverageStats.totalDataPoints} نقطة بيانات
                 </p>
@@ -1257,7 +1345,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
               }`}
             >
               <p className="text-[11px] font-semibold">Gemini 4 Hydrogen</p>
-              <p className="text-[10px] text-[#94A3B8]">توجيه متوازن وعميق</p>
+              <p className="text-[11px] text-[#94A3B8]">توجيه متوازن وعميق</p>
             </button>
 
             <button
@@ -1270,7 +1358,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
               }`}
             >
               <p className="text-[11px] font-semibold">Flash Lite 3.1</p>
-              <p className="text-[10px] text-[#94A3B8]">استجابة سريعة وخفيفة</p>
+              <p className="text-[11px] text-[#94A3B8]">استجابة سريعة وخفيفة</p>
             </button>
           </div>
 
@@ -1282,7 +1370,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                 onChange={(e) => setIncludeMizanContext(e.target.checked)}
                 className="accent-[#2DD4BF]"
               />
-              <span>تمرير كافة بيانات التطبيق ({comprehensiveContext.coverageStats.totalDataPoints})</span>
+              <span>سياق ذكي حسب سؤالك (توفير التوكنز)</span>
             </label>
 
             {chatModel === 'gemini-4-hydrogen' && (
@@ -1292,10 +1380,10 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                     key={lvl}
                     type="button"
                     onClick={() => setThinkingLevel(lvl)}
-                    className={`px-2 py-1 rounded-lg text-[10px] font-medium border ${
+                    className={`px-2 py-1 rounded-lg text-[11px] font-medium border ${
                       thinkingLevel === lvl
                         ? 'bg-[#2DD4BF]/15 border-[#2DD4BF]/45 text-[#2DD4BF]'
-                        : 'bg-white/[0.03] border-white/[0.06] text-[#64748B]'
+                        : 'bg-white/[0.03] border-white/[0.06] text-[#8191A6]'
                     }`}
                   >
                     {lvl === 'LOW' ? 'سريع' : lvl === 'MEDIUM' ? 'متعمق' : 'تحليلي'}
@@ -1325,7 +1413,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                   {m.text}
                 </div>
                 {m.role === 'model' && m.id !== 'welcome' && (
-                  <div className="mt-1 flex items-center gap-2 text-[10px] text-[#64748B]">
+                  <div className="mt-1 flex items-center gap-2 text-[11px] text-[#8191A6]">
                     <span>{m.modelLabel}</span>
                     {authUid && (
                       <button
@@ -1355,6 +1443,25 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
             </p>
           )}
 
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              'تفريغ ذهني سريع',
+              'خطوة واحدة الآن',
+              'رتّب أولويات اليوم',
+              'ملخص أسبوعي مختصر',
+            ].map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                disabled={chatLoading}
+                onClick={() => void handleSendChat(chip)}
+                className="rounded-xl bg-white/[0.04] border border-white/[0.08] hover:border-[#2DD4BF]/40 px-2.5 py-1.5 text-[11px] text-[#CBD5E1] transition-colors disabled:opacity-40"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+
           <div className="flex items-center gap-2">
             <input
               type="text"
@@ -1367,7 +1474,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                 }
               }}
               placeholder="اسأل عن خطة اليوم، قرار مالي، أو ترتيب التركيز..."
-              className="flex-1 min-h-[44px] rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none focus:border-[#2DD4BF]/50"
+              className="flex-1 min-h-[44px] rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6] focus:outline-none focus:border-[#2DD4BF]/50"
             />
             <button
               type="button"
@@ -1399,7 +1506,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                 </p>
               </div>
             </div>
-            <span className="text-[10.5px] font-medium px-2.5 py-1 rounded-lg bg-white/[0.04] text-[#CBD5E1]">
+            <span className="text-[11px] font-medium px-2.5 py-1 rounded-lg bg-white/[0.04] text-[#CBD5E1]">
               {voiceStatus === 'live'
                 ? 'متصل الآن'
                 : voiceStatus === 'connecting'
@@ -1495,7 +1602,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                 value={voiceTextNudge}
                 onChange={(e) => setVoiceTextNudge(e.target.value)}
                 placeholder="أرسل سياقاً نصياً سريعاً أثناء الجلسة..."
-                className="flex-1 min-h-[40px] rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B]"
+                className="flex-1 min-h-[40px] rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6]"
               />
               <button
                 type="button"
@@ -1516,7 +1623,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
           <div className="rounded-2xl bg-[#0B0F14]/75 border border-white/[0.06] p-3 max-h-[180px] overflow-y-auto space-y-2">
             <p className="text-[11px] font-semibold text-[#94A3B8]">النص الفوري للحوار:</p>
             {transcriptLines.length === 0 ? (
-              <p className="text-[11px] text-[#64748B]">
+              <p className="text-[11px] text-[#8191A6]">
                 سيظهر تفريغ صوتك وردّ المساعد هنا لحظة بلحظة عند بدء الجلسة.
               </p>
             ) : (
@@ -1776,7 +1883,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                 }
               }}
               placeholder="مثال: أين خطتي للتركيز، صيانة المركبة، أو أمنية مؤجلة؟"
-              className="flex-1 min-h-[44px] rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B]"
+              className="flex-1 min-h-[44px] rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6]"
             />
             <button
               type="button"
@@ -1800,7 +1907,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                   key={chip}
                   type="button"
                   onClick={() => setSearchQuery(chip)}
-                  className="px-2.5 py-1 rounded-xl bg-white/[0.04] border border-white/[0.06] text-[10.5px] text-[#CBD5E1] hover:border-white/15"
+                  className="px-2.5 py-1 rounded-xl bg-white/[0.04] border border-white/[0.06] text-[11px] text-[#CBD5E1] hover:border-white/15"
                 >
                   {chip}
                 </button>
@@ -1826,7 +1933,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                       <span className="text-xs font-semibold text-[#F8FAFC] truncate">
                         {res.title}
                       </span>
-                      <span className="text-[10px] text-[#64748B] shrink-0">
+                      <span className="text-[11px] text-[#8191A6] shrink-0">
                         {DOMAIN_ARABIC_LABELS[res.domain] || res.domain}
                       </span>
                     </div>
@@ -1864,7 +1971,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
             <span className="text-xs font-medium text-[#F8FAFC]">
               {docFile ? docFile.name : 'اختر ملف PDF / DOCX / XLSX / PPTX'}
             </span>
-            <span className="text-[10.5px] text-[#64748B]">
+            <span className="text-[11px] text-[#8191A6]">
               {docFile
                 ? `${docFile.mimeType} · ${docFile.sizeLabel}`
                 : 'يلتزم التحليل بمحتوى الملف المرفوع فقط'}
@@ -1904,7 +2011,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
               value={docQuestion}
               onChange={(e) => setDocQuestion(e.target.value)}
               placeholder="اكتب سؤالك المحدد حول محتوى الملف..."
-              className="w-full min-h-[42px] rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B]"
+              className="w-full min-h-[42px] rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6]"
             />
           )}
 
@@ -1960,7 +2067,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                   </p>
                 </div>
               </div>
-              <span className="text-[10px] font-semibold px-2 py-1 rounded-lg bg-[#2DD4BF]/12 text-[#2DD4BF]">
+              <span className="text-[11px] font-semibold px-2 py-1 rounded-lg bg-[#2DD4BF]/12 text-[#2DD4BF]">
                 نشط
               </span>
             </div>
@@ -1968,7 +2075,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
             <div className="rounded-2xl bg-[#0B0F14] border border-white/[0.07] p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] text-[#94A3B8]">رابط نقطة MCP</span>
-                <span dir="ltr" className="text-[10.5px] text-[#E5B869] font-mono truncate max-w-[230px]">
+                <span dir="ltr" className="text-[11px] text-[#E5B869] font-mono truncate max-w-[230px]">
                   {mcpInfo?.endpointUrl || '/mcp'}
                 </span>
               </div>
@@ -2029,7 +2136,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                   value={mcpLocalInput}
                   onChange={(e) => setMcpLocalInput(e.target.value)}
                   placeholder="أدخل النص أو الهدف لتمريره إلى أداة MCP..."
-                  className="flex-1 min-h-[44px] rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B]"
+                  className="flex-1 min-h-[44px] rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6]"
                 />
                 <button
                   type="button"
@@ -2090,7 +2197,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
                     key={m}
                     type="button"
                     onClick={() => setRemoteMcpModel(m)}
-                    className={`min-h-[42px] rounded-xl text-[10.5px] font-semibold border px-1.5 ${
+                    className={`min-h-[42px] rounded-xl text-[11px] font-semibold border px-1.5 ${
                       remoteMcpModel === m
                         ? 'bg-[#2DD4BF]/15 border-[#2DD4BF]/45 text-[#2DD4BF]'
                         : 'bg-white/[0.03] border-white/[0.06] text-[#94A3B8]'
@@ -2102,13 +2209,27 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
               </div>
             </div>
 
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  hapticsService.selection();
+                  setRemoteMcpName('lyfta');
+                  setRemoteMcpUrl('https://api.lyftadev.com/v2/mcp');
+                }}
+                className="min-h-[34px] px-2.5 rounded-xl bg-[#2DD4BF]/12 border border-[#2DD4BF]/35 text-[11px] font-medium text-[#2DD4BF]"
+              >
+                Lyfta Fitness MCP
+              </button>
+            </div>
+
             <input
               type="url"
               dir="ltr"
               value={remoteMcpUrl}
               onChange={(e) => setRemoteMcpUrl(e.target.value)}
               placeholder="https://example.com/mcp"
-              className="w-full min-h-[42px] rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B]"
+              className="w-full min-h-[42px] rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6]"
             />
 
             <input
@@ -2116,7 +2237,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
               value={remoteMcpToken}
               onChange={(e) => setRemoteMcpToken(e.target.value)}
               placeholder="توكن Bearer للخادم البعيد (اختياري)"
-              className="w-full min-h-[42px] rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B]"
+              className="w-full min-h-[42px] rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6]"
             />
 
             <textarea
@@ -2124,7 +2245,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
               value={remoteMcpPrompt}
               onChange={(e) => setRemoteMcpPrompt(e.target.value)}
               placeholder="اكتب المهمة التي ينفذها Gemini مستعيناً بأدوات خادم MCP..."
-              className="w-full rounded-xl bg-[#0B0F14] border border-white/[0.08] p-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B]"
+              className="w-full rounded-xl bg-[#0B0F14] border border-white/[0.08] p-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6]"
             />
 
             <button
@@ -2156,7 +2277,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({ state, authUid }) =>
               <div className="space-y-2.5">
                 {remoteMcpResult.steps.length > 0 && (
                   <div className="rounded-2xl bg-[#0B0F14]/70 border border-white/[0.06] p-3 space-y-1.5">
-                    <p className="text-[10.5px] font-semibold text-[#94A3B8]">
+                    <p className="text-[11px] font-semibold text-[#94A3B8]">
                       خطوات استدعاء MCP ({remoteMcpResult.steps.length})
                     </p>
                     {remoteMcpResult.steps.map((s, idx) => (

@@ -85,7 +85,7 @@ export const WidgetCustomizer: React.FC<WidgetCustomizerProps> = ({
           type="button"
           onClick={onClose}
           aria-label="إغلاق التخصيص"
-          className="h-9 w-9 rounded-xl flex items-center justify-center text-[#64748B] hover:text-[#CBD5E1]"
+          className="h-9 w-9 rounded-xl flex items-center justify-center text-[#8191A6] hover:text-[#CBD5E1]"
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -128,14 +128,14 @@ export const WidgetCustomizer: React.FC<WidgetCustomizerProps> = ({
 
                 <Icon
                   className={`h-4 w-4 shrink-0 ${
-                    isEnabled ? 'text-[#2DD4BF]' : 'text-[#64748B]'
+                    isEnabled ? 'text-[#2DD4BF]' : 'text-[#8191A6]'
                   }`}
                   aria-hidden="true"
                 />
 
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-[#F8FAFC] truncate">{def.title}</p>
-                  <p className="text-[10.5px] text-[#94A3B8] truncate">{def.description}</p>
+                  <p className="text-[11px] text-[#94A3B8] truncate">{def.description}</p>
                 </div>
               </button>
 
@@ -152,7 +152,7 @@ export const WidgetCustomizer: React.FC<WidgetCustomizerProps> = ({
                   isPinned
                     ? 'bg-[#E5B869]/15 border-[#E5B869]/40 text-[#E5B869]'
                     : pinLimitReached
-                      ? 'bg-white/[0.02] border-white/[0.04] text-[#64748B] opacity-50 cursor-not-allowed'
+                      ? 'bg-white/[0.02] border-white/[0.04] text-[#8191A6] opacity-50 cursor-not-allowed'
                       : 'bg-white/[0.04] border-white/[0.08] text-[#94A3B8] hover:text-[#E2E8F0]'
                 }`}
               >
@@ -165,7 +165,7 @@ export const WidgetCustomizer: React.FC<WidgetCustomizerProps> = ({
       </div>
 
       <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
-        <span className="text-[10.5px] text-[#64748B]">
+        <span className="text-[11px] text-[#8191A6]">
           واجهة بيانات موحدة جاهزة للودجات الأصلية
         </span>
         <button

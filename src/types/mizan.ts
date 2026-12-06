@@ -31,6 +31,8 @@ export type PrimaryDrive =
 export type PrayerBaseline = 0 | 1 | 2 | 3 | 4;
 export type StruggleIntensity = 0 | 1 | 2 | 3;
 export type SleepQuality = 0 | 1 | 2 | 3;
+export type EnergyPeakWindow = 'fajr_morning' | 'midday' | 'evening' | 'night';
+export type DailyMinutesBudget = 15 | 30 | 45 | 60;
 
 export interface OnboardingInput {
   name: string;
@@ -38,6 +40,25 @@ export interface OnboardingInput {
   prayerBaseline: PrayerBaseline;
   struggleIntensity: StruggleIntensity;
   sleepQuality: SleepQuality;
+  cityLocation?: PrayerLocation;
+  seasonId?: SeasonId;
+  energyPeak?: EnergyPeakWindow;
+  dailyMinutesBudget?: DailyMinutesBudget;
+  preferredCurrency?: string;
+  quranTrackMode?: QuranTrackMode;
+  dailyRole?: string;
+  weeklyFocusGoal?: string;
+  quranDailyPages?: number;
+  typicalSleepHours?: number;
+  fitnessLevel?: 'beginner' | 'intermediate' | 'active';
+  bodyGoalFocus?: 'strength_gain' | 'lean_cut' | 'mobility_recovery' | 'general_fitness';
+  mainDistraction?: string;
+  preferredFocusMinutes?: number;
+  spendingStyle?: 'saver' | 'balanced' | 'impulsive';
+  startingSavings?: number;
+  starterHabits?: string[];
+  enableWardrobe?: boolean;
+  enableGarage?: boolean;
   firstWishlistItem: {
     name: string;
     price: number;
@@ -90,6 +111,7 @@ export interface PrayerLocation {
   latitude: number;
   longitude: number;
   method: CalculationMethodId;
+  asrMadhhab?: 'standard' | 'hanafi';
 }
 
 export interface PrayerRecordEntry {
@@ -112,6 +134,7 @@ export interface SpiritState {
   lastAnchorCompletedDate: string | null;
   escalationPromptDismissedAtStreak: number;
   dailyLogs: Record<string, DailyPrayerLog>;
+  qadaCount?: number;
 }
 
 // ==========================================
@@ -269,11 +292,19 @@ export interface DailyHydrationLog {
   loggedAt: string;
 }
 
+export interface DailyNutritionEntry {
+  dateKey: string;
+  proteinGrams: number;
+  waterLiters: number;
+  calories?: number;
+}
+
 export interface BodyState {
   preferredSplit: WorkoutSplitId;
   workouts: WorkoutLog[];
   sleepLogs: DailySleepLog[];
   hydrationLogs: DailyHydrationLog[];
+  nutritionLogs?: DailyNutritionEntry[];
   unlockedGearIds: string[];
   lastGearCelebrateAt: string | null;
 }
@@ -433,6 +464,10 @@ export interface WardrobeState {
   weather: WeatherSnapshot;
   selectedOccasion: WardrobeOccasion;
   lastOutfitAcceptedAt: string | null;
+  lastHaircutAt?: string | null;
+  lastBeardTrimAt?: string | null;
+  jumuahPrepDateKey?: string | null;
+  hairType?: string;
 }
 
 export type VehicleType = 'car' | 'motorcycle';
@@ -444,6 +479,8 @@ export interface ServiceIntervalItem {
   label: string;
   intervalKm: number;
   lastServiceKm: number;
+  intervalMonths?: number;
+  lastServiceDate?: string | null;
   estimatedCost: number;
 }
 
@@ -461,6 +498,8 @@ export interface VehicleProfile {
   type: VehicleType;
   name: string;
   odometerKm: number;
+  oilSpec?: string;
+  tirePsi?: string;
   intervals: ServiceIntervalItem[];
 }
 
@@ -553,6 +592,12 @@ export interface UserProfile {
   prayerBaseline: PrayerBaseline;
   struggleIntensity: StruggleIntensity;
   sleepQuality: SleepQuality;
+  preferredCurrency?: string;
+  energyPeak?: EnergyPeakWindow;
+  dailyMinutesBudget?: DailyMinutesBudget;
+  dailyRole?: string;
+  mainDistraction?: string;
+  spendingStyle?: 'saver' | 'balanced' | 'impulsive';
   createdAt: string;
 }
 

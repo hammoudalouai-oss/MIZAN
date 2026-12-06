@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">مِيزَان — MIZAN</string>
+    <string name="friend_streak">خطوة واحدة اليوم تحفظ سلسلة التزامك وتبقي إيقاعك متصلاً.</string>
+    <string name="streak_freeze">لا تقلق من انشغال اليوم — خطوة سريعة بـ 5 دقائق تحمي سلسلتك.</string>
+    <string name="streak_extended">أنت قريب من تمديد سلسلتك ليوم جديد. دقيقة واحدة تكفي الآن.</string>
+    <string name="leaderboard">تقدمك الأسبوعي في صعود — سجّل خطوة سريعة لتثبيت مكانك.</string>
+    <string name="progress_loss">لا تفقد ما بنيته هذا الأسبوع — حافظ على رصيدك بضغطة واحدة.</string>
+</resources>

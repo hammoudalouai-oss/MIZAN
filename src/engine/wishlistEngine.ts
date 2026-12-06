@@ -113,6 +113,7 @@ export function evaluateWishlistItemUnlock(
     progressPercent = Math.round(((ptsRatio * 0.65 + budgetRatio * 0.35) * 100));
   }
 
+  const currencyLabel = item.currency || 'ر.س';
   let reasonText = 'جاهز للفتح والشراء بضمير مرتاح';
   if (!isUnlocked) {
     if (!essentialsCovered) {
@@ -120,8 +121,8 @@ export function evaluateWishlistItemUnlock(
     } else if (!budgetCovered) {
       reasonText =
         item.tier === 1
-          ? `ينقصك ${remainingBudget} ر.س في الرصيد المتاح`
-          : `ينقصك ${remainingBudget} ر.س فوق خط الطوارئ`;
+          ? `ينقصك ${remainingBudget} ${currencyLabel} في الرصيد المتاح`
+          : `ينقصك ${remainingBudget} ${currencyLabel} فوق خط الطوارئ`;
     } else if (!pointsCovered) {
       reasonText = `متبقٍ ${remainingPoints} نقطة التزام للفتح`;
     } else if (!clarityCovered) {

@@ -1,6 +1,7 @@
 import type { MizanState } from '../types/mizan';
 import { adjustDailyFocusCap } from './focusEngine';
 import { getLocalDateKeyForLocation } from './prayerEngine';
+import { isoToLocalDateKey, localDateKey } from '../utils/dateKey';
 
 export interface ClarityVisualProfile {
   normalized: number;
@@ -239,7 +240,7 @@ export function computeDailyClarityBreakdown(
   state: MizanState,
   now: Date = new Date()
 ): DailyClarityBreakdown {
-  const todayKey = now.toISOString().slice(0, 10);
+  const todayKey = localDateKey(now);
   const prayerDateKey = getLocalDateKeyForLocation(state.spirit.location, now);
 
   // 1. Prayer Check-ins (40%)
@@ -281,7 +282,7 @@ export function computeDailyClarityBreakdown(
   const burnout = adjustDailyFocusCap(latestSleep, state.lifeEvents, now);
   const focusTarget = Math.max(1, burnout.recommendedCap);
   const focusDone = (state.focus.completedBlocks ?? []).filter((b) => {
-    const day = b.completedAt.slice(0, 10);
+    const day = isoToLocalDateKey(b.completedAt);
     return day === todayKey || day === prayerDateKey;
   }).length;
   const activeBonus = state.focus.activeSession.active ? 0.35 : 0;
@@ -295,7 +296,7 @@ export function computeDailyClarityBreakdown(
       if (ev.domain !== 'spirit' || !ev.eventType.startsWith('soul_pulse_')) {
         return false;
       }
-      const evDay = ev.createdAt.slice(0, 10);
+      const evDay = isoToLocalDateKey(ev.createdAt);
       return evDay === todayKey || evDay === prayerDateKey;
     });
 
@@ -353,7 +354,7 @@ export function computeWeeklyHealthHabitsTrend(
 
   for (const ev of state.lifeEvents ?? []) {
     if (ev.domain === 'health' && ev.eventType === 'health_habit_completed') {
-      const key = ev.createdAt.slice(0, 10);
+      const key = isoToLocalDateKey(ev.createdAt);
       eventsByDay.set(key, (eventsByDay.get(key) ?? 0) + 1);
     }
   }
@@ -373,7 +374,7 @@ export function computeWeeklyHealthHabitsTrend(
 
   for (let offset = 6; offset >= 0; offset--) {
     const dayDate = new Date(now.getTime() - offset * 24 * 3600_000);
-    const dateKey = dayDate.toISOString().slice(0, 10);
+    const dateKey = localDateKey(dayDate);
     const isToday = offset === 0;
     const fromEvents = eventsByDay.get(dateKey) ?? 0;
     const fromHabits = isToday

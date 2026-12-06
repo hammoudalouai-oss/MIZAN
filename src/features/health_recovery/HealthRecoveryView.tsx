@@ -13,6 +13,7 @@ import {
   analyzeHealthTriggers,
 } from '../../engine/healthEngine';
 import { hapticsService } from '../../services/hapticsService';
+import { localDateKey } from '../../utils/dateKey';
 import type {
   DailySleepLog,
   GhostPhotoCategory,
@@ -63,7 +64,7 @@ export const HealthRecoveryView: React.FC<HealthRecoveryViewProps> = ({
   onSkipHabit,
 }) => {
   const [recentNotice, setRecentNotice] = useState<string | null>(null);
-  const todayKey = new Date().toISOString().slice(0, 10);
+  const todayKey = localDateKey();
 
   const insights = analyzeHealthTriggers(health.symptoms, lifeEvents, sleepLogs);
 
@@ -84,7 +85,7 @@ export const HealthRecoveryView: React.FC<HealthRecoveryViewProps> = ({
           <Search className="h-4.5 w-4.5 text-[#E5B869]" aria-hidden="true" />
           <div>
             <h2 className="text-sm font-semibold text-[#F8FAFC]">مكتشف المسببات الصامت</h2>
-            <p className="text-[11px] text-[#64748B]">
+            <p className="text-[11px] text-[#8191A6]">
               يفحص آخر 72 ساعة لربط الأعراض بالنوم والسكريات والترطيب
             </p>
           </div>
@@ -151,7 +152,7 @@ export const HealthRecoveryView: React.FC<HealthRecoveryViewProps> = ({
               >
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-semibold text-[#F8FAFC]">{ins.symptomLabel}</span>
-                  <span className="text-[#64748B] tabular-nums">{ins.occurrences} مرات</span>
+                  <span className="text-[#8191A6] tabular-nums">{ins.occurrences} مرات</span>
                 </div>
                 <p className="text-xs leading-relaxed text-[#CBD5E1]">{ins.summaryText}</p>
               </div>
@@ -166,7 +167,7 @@ export const HealthRecoveryView: React.FC<HealthRecoveryViewProps> = ({
           <HeartPulse className="h-4.5 w-4.5 text-[#2DD4BF]" aria-hidden="true" />
           <div>
             <h2 className="text-sm font-semibold text-[#F8FAFC]">سلّم عادات التعافي</h2>
-            <p className="text-[11px] text-[#64748B]">
+            <p className="text-[11px] text-[#8191A6]">
               تبدأ مقترحة، وترتقي لضرورية مع إضافة مستلزماتها للأمنيات عند الحاجة
             </p>
           </div>
@@ -188,7 +189,7 @@ export const HealthRecoveryView: React.FC<HealthRecoveryViewProps> = ({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-[10.5px]">
+                    <div className="flex items-center gap-2 text-[11px]">
                       <span
                         className={
                           isEssential

@@ -7,6 +7,7 @@ import {
 } from '../../engine/focusEngine';
 import { applySeasonCalibration } from '../../engine/seasonEngine';
 import { hapticsService } from '../../services/hapticsService';
+import { isoToLocalDateKey, localDateKey } from '../../utils/dateKey';
 import type { MizanState, WidgetId } from '../../types/mizan';
 
 interface FocusTimerWidgetProps {
@@ -43,12 +44,12 @@ export const FocusTimerWidget: React.FC<FocusTimerWidgetProps> = ({
   }, [externalNow, state.focus.activeSession.active]);
 
   const effectiveNow = externalNow ?? internalNow;
-  const todayKey = effectiveNow.toISOString().slice(0, 10);
+  const todayKey = localDateKey(effectiveNow);
   const active = state.focus.activeSession;
   const remaining = getActiveFocusRemaining(active, effectiveNow);
 
   const todayCompleted = state.focus.completedBlocks.filter(
-    (b) => b.completedAt.slice(0, 10) === todayKey
+    (b) => isoToLocalDateKey(b.completedAt) === todayKey
   ).length;
   const latestSleep = state.body.sleepLogs[0]?.hours ?? 7;
   const burnout = adjustDailyFocusCap(latestSleep, state.lifeEvents, effectiveNow);
@@ -152,7 +153,7 @@ export const FocusTimerWidget: React.FC<FocusTimerWidgetProps> = ({
               className={`h-7 w-7 rounded-lg flex items-center justify-center transition-colors ${
                 isPinned
                   ? 'bg-[#E5B869]/15 text-[#E5B869]'
-                  : 'bg-white/[0.04] text-[#64748B] hover:text-[#CBD5E1]'
+                  : 'bg-white/[0.04] text-[#8191A6] hover:text-[#CBD5E1]'
               }`}
             >
               <Pin className="h-3 w-3" aria-hidden="true" />
@@ -167,7 +168,7 @@ export const FocusTimerWidget: React.FC<FocusTimerWidgetProps> = ({
           )}
 
           <span
-            className="text-[10.5px] font-semibold whitespace-nowrap tabular-nums"
+            className="text-[11px] font-semibold whitespace-nowrap tabular-nums"
             style={{ color: accentHex }}
           >
             {statusText}
@@ -218,7 +219,7 @@ export const FocusTimerWidget: React.FC<FocusTimerWidgetProps> = ({
             />
           </svg>
           <span
-            className="absolute text-[10px] font-semibold tabular-nums"
+            className="absolute text-[11px] font-semibold tabular-nums"
             style={{ color: accentHex }}
           >
             {clamped}%

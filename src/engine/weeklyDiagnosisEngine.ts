@@ -1,3 +1,4 @@
+import { authFetch } from '../services/apiClient';
 import type {
   LifeDomain,
   LifeEvent,
@@ -166,7 +167,7 @@ export async function requestWeeklyDiagnosisWithOptionalAi(
   const timer = controller ? setTimeout(() => controller.abort(), 6000) : null;
 
   try {
-    const response = await fetch('/api/weekly-diagnosis', {
+    const response = await authFetch('/api/weekly-diagnosis', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller?.signal,

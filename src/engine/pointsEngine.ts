@@ -33,7 +33,12 @@ export function calculateWishlistProgress(
 }
 
 export function createEventId(prefix: string = 'evt'): string {
-  const randomPart = Math.random().toString(36).slice(2, 8);
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID().slice(0, 12)}`;
+  }
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  const randomPart = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   return `${prefix}_${Date.now()}_${randomPart}`;
 }
 
@@ -62,4 +67,11 @@ export function formatCurrencySAR(price: number, currency: string = 'ر.س'): st
     maximumFractionDigits: 0,
   }).format(safe);
   return `${formatted} ${currency}`;
+}
+
+export function getPreferredCurrency(state?: {
+  profile?: { preferredCurrency?: string } | null;
+  wishlist?: Array<{ currency?: string }>;
+} | null): string {
+  return state?.profile?.preferredCurrency || state?.wishlist?.[0]?.currency || 'ر.س';
 }

@@ -126,7 +126,8 @@ export function analyzeHealthTriggers(
 export function evaluateHabitEscalation(
   habits: RecoveryHabit[],
   symptoms: HealthSymptomLog[],
-  existingWishlist: WishlistItem[]
+  existingWishlist: WishlistItem[],
+  currency: string = 'ر.س'
 ): {
   updatedHabits: RecoveryHabit[];
   newlyEscalatedTitles: string[];
@@ -165,7 +166,7 @@ export function evaluateHabitEscalation(
           id: createEventId('wish_care'),
           name: habit.careItemName,
           price: habit.careItemPrice,
-          currency: 'ر.س',
+          currency,
           targetPoints: 0,
           tier: 1,
           unlockedAt: null,

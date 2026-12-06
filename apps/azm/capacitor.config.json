@@ -1,0 +1,8 @@
+{
+  "appId": "app.mizan.azm",
+  "appName": "عَزْم · AZM",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

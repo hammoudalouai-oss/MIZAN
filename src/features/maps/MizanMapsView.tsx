@@ -294,7 +294,7 @@ const NearbyRadarInner: React.FC<{
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={(e) => e.stopPropagation()}
-                      className="text-[10.5px] text-[#2DD4BF] inline-flex items-center gap-1 hover:underline"
+                      className="text-[11px] text-[#2DD4BF] inline-flex items-center gap-1 hover:underline"
                     >
                       <span>الاتجاهات</span>
                       <ExternalLink className="h-3 w-3" />

@@ -58,16 +58,16 @@ export const ShieldTabView: React.FC<ShieldTabViewProps> = ({
   const covenantReadyToClaim = shield.covenant.active && remainingMs === 0;
 
   return (
-    <div className="space-y-5 pb-6">
-      <header className="pt-1 space-y-1">
+    <div className="space-y-8 pb-8">
+      <header className="pt-2 space-y-1.5">
         <h1 className="text-xl font-semibold tracking-tight text-[#F8FAFC]">الدرع</h1>
         <p className="text-xs text-[#94A3B8]">
-          كاسر الموجة، التبديل الفوري، والخزنة المحلية المشفرة
+          كاسر الموجة، التبديل الفوري، والخزنة المحلية المحمية
         </p>
       </header>
 
       {/* Deep Ocean Wave Breaker Launch Card */}
-      <section className="mizan-card rounded-3xl p-5 relative overflow-hidden border border-[#2DD4BF]/25">
+      <section className="mizan-card rounded-3xl p-6 relative overflow-hidden border border-[#2DD4BF]/20">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_25%_20%,rgba(15,118,110,0.42),transparent_70%)]"

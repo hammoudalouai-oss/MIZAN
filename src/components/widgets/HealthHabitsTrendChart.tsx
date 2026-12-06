@@ -32,7 +32,7 @@ const HabitTrendTooltip: React.FC<CustomTooltipProps> = ({ active, payload }) =>
       className="rounded-xl bg-[#0B0F14]/95 border border-white/10 px-2.5 py-1.5 shadow-lg text-right"
     >
       <p className="text-[11px] font-semibold text-[#F8FAFC]">{point.dayLabel}</p>
-      <p className="text-[10.5px] text-[#2DD4BF] tabular-nums" dir="ltr">
+      <p className="text-[11px] text-[#2DD4BF] tabular-nums" dir="ltr">
         {point.completed} / {point.target}
       </p>
     </div>
@@ -60,7 +60,7 @@ export const HealthHabitsTrendChart: React.FC<HealthHabitsTrendChartProps> = ({
         </span>
         <span
           dir="ltr"
-          className="text-[10.5px] text-[#94A3B8] tabular-nums whitespace-nowrap shrink-0"
+          className="text-[11px] text-[#94A3B8] tabular-nums whitespace-nowrap shrink-0"
         >
           {activeDays}/7 أيام · {totalCompleted} إنجاز
         </span>

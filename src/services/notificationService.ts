@@ -1,3 +1,11 @@
+import {
+  buildNextRetentionNudge,
+  loadPitchStats,
+  recordPitchOpened,
+  recordPitchShown,
+  type PitchKey,
+} from '../core/churn';
+
 export type BrowserNotificationPermission =
   | 'granted'
   | 'denied'
@@ -94,6 +102,39 @@ export const notificationService = {
       return true;
     } catch {
       return false;
+    }
+  },
+
+  showSmartRetentionNotification(options?: {
+    lastPitch?: PitchKey | null;
+    onOpen?: (pitch: PitchKey) => void;
+  }): { shown: boolean; pitch: PitchKey } {
+    const stats = loadPitchStats();
+    const nudge = buildNextRetentionNudge(stats);
+    recordPitchShown(nudge.key);
+
+    if (!this.isSupported() || Notification.permission !== 'granted') {
+      return { shown: false, pitch: nudge.key };
+    }
+
+    try {
+      const notif = new Notification(`${nudge.title} — مِيزَان`, {
+        body: nudge.body,
+        tag: `mizan-retention-${nudge.key}`,
+      });
+      notif.onclick = () => {
+        recordPitchOpened(nudge.key);
+        try {
+          window.focus();
+        } catch {
+          // ignore
+        }
+        options?.onOpen?.(nudge.key);
+        notif.close();
+      };
+      return { shown: true, pitch: nudge.key };
+    } catch {
+      return { shown: false, pitch: nudge.key };
     }
   },
 };

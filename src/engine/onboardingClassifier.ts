@@ -1,5 +1,6 @@
 import type {
   BodyState,
+  DailyMinutesBudget,
   EnabledModules,
   FinanceState,
   FocusState,
@@ -8,8 +9,11 @@ import type {
   MizanState,
   OnboardingInput,
   PrayerBaseline,
+  PrayerLocation,
   PrimaryDrive,
   QuranState,
+  QuranTrackMode,
+  SeasonId,
   SeasonState,
   ShieldState,
   SleepQuality,
@@ -197,112 +201,154 @@ function buildLifestyleAnchor(primaryDrives: PrimaryDrive[], mode: UserMode): St
 export function generateStarterAnchorsForMode(
   mode: UserMode,
   primaryDrives: PrimaryDrive[],
-  sleepQuality: SleepQuality
+  sleepQuality: SleepQuality,
+  options?: {
+    dailyMinutesBudget?: DailyMinutesBudget;
+    seasonId?: SeasonId;
+  }
 ): StarterAnchor[] {
-  if (mode === 'silentRebuild') {
-    const sleepSubtitle =
-      sleepQuality <= 1
-        ? 'إضاءة خافتة وهدوء قبل النوم لاستعادة راحتك'
-        : 'حماية جودة نومك لإشراقة أصفى غداً';
+  const budget = options?.dailyMinutesBudget;
+  const seasonId = options?.seasonId;
 
+  const adjustAnchor = (anchor: StarterAnchor): StarterAnchor => {
+    if (!budget && (!seasonId || seasonId === 'default')) {
+      return anchor;
+    }
+    const cappedMinutes = budget
+      ? Math.min(anchor.estimatedMinutes, budget)
+      : anchor.estimatedMinutes;
+    if (seasonId === 'ramadan' && anchor.domain === 'spirit') {
+      return {
+        ...anchor,
+        estimatedMinutes: cappedMinutes,
+        subtitle: `${anchor.subtitle} — مع بركة إيقاع رمضان`,
+      };
+    }
+    if (seasonId === 'exams' && anchor.domain === 'focus') {
+      return {
+        ...anchor,
+        estimatedMinutes: cappedMinutes,
+        subtitle: 'تركيز هادئ على أهم مادة أو محور في موسم الامتحانات',
+      };
+    }
+    return {
+      ...anchor,
+      estimatedMinutes: cappedMinutes,
+    };
+  };
+
+  const buildBaseAnchors = (): StarterAnchor[] => {
+    if (mode === 'silentRebuild') {
+      const sleepSubtitle =
+        sleepQuality <= 1
+          ? 'إضاءة خافتة وهدوء قبل النوم لاستعادة راحتك'
+          : 'حماية جودة نومك لإشراقة أصفى غداً';
+
+      return [
+        {
+          id: 'anchor_sr_prayer',
+          title: 'صلاة المغرب بهدوء وحضور',
+          subtitle: 'مرتكز واحد ثابت اليوم بلا ضغط أو تعقيد',
+          domain: 'spirit',
+          estimatedMinutes: 5,
+          completed: false,
+          completedAt: null,
+          clarityReward: ACTION_CLARITY_REWARD,
+          pointsReward: ACTION_POINTS_REWARD,
+          causalTag: 'مرتكز السكينة اليومي',
+        },
+        buildLifestyleAnchor(primaryDrives, 'silentRebuild'),
+        {
+          id: 'anchor_sr_sleep',
+          title: 'تهدئة ما قبل النوم بـ ٢٠ دقيقة',
+          subtitle: sleepSubtitle,
+          domain: 'health',
+          estimatedMinutes: 20,
+          completed: false,
+          completedAt: null,
+          clarityReward: ACTION_CLARITY_REWARD,
+          pointsReward: ACTION_POINTS_REWARD,
+          causalTag: 'إغلاق اليوم بنوم هادئ',
+        },
+      ];
+    }
+
+    if (mode === 'balanced') {
+      return [
+        {
+          id: 'anchor_bal_prayers',
+          title: 'المحافظة على الصلوات الخمس',
+          subtitle: 'حضور متزن يضبط إيقاع يومك بالكامل',
+          domain: 'spirit',
+          estimatedMinutes: 25,
+          completed: false,
+          completedAt: null,
+          clarityReward: ACTION_CLARITY_REWARD,
+          pointsReward: ACTION_POINTS_REWARD,
+          causalTag: 'انتظام الصلوات الخمس',
+        },
+        buildLifestyleAnchor(primaryDrives, 'balanced'),
+        {
+          id: 'anchor_bal_finance',
+          title: 'انضباط الميزانية نحو أمنيتك الأولى',
+          subtitle: 'يوم بلا شراء اندفاعي يقربك من هدفك',
+          domain: 'finance',
+          estimatedMinutes: 5,
+          completed: false,
+          completedAt: null,
+          clarityReward: ACTION_CLARITY_REWARD,
+          pointsReward: ACTION_POINTS_REWARD,
+          causalTag: 'انضباط مالي نحو الأمنية',
+        },
+      ];
+    }
+
+    // deepBuild
     return [
       {
-        id: 'anchor_sr_prayer',
-        title: 'صلاة المغرب بهدوء وحضور',
-        subtitle: 'مرتكز واحد ثابت اليوم بلا ضغط أو تعقيد',
+        id: 'anchor_db_prayers',
+        title: 'الصلوات الخمس في وقتها بخشوع',
+        subtitle: 'تثبيت عمود اليوم مع التبكير والطمأنينة',
         domain: 'spirit',
-        estimatedMinutes: 5,
+        estimatedMinutes: 30,
         completed: false,
         completedAt: null,
         clarityReward: ACTION_CLARITY_REWARD,
         pointsReward: ACTION_POINTS_REWARD,
-        causalTag: 'مرتكز السكينة اليومي',
+        causalTag: 'ثبات الصلوات الخمس بخشوع',
       },
-      buildLifestyleAnchor(primaryDrives, 'silentRebuild'),
       {
-        id: 'anchor_sr_sleep',
-        title: 'تهدئة ما قبل النوم بـ ٢٠ دقيقة',
-        subtitle: sleepSubtitle,
-        domain: 'health',
-        estimatedMinutes: 20,
-        completed: false,
-        completedAt: null,
-        clarityReward: ACTION_CLARITY_REWARD,
-        pointsReward: ACTION_POINTS_REWARD,
-        causalTag: 'إغلاق اليوم بنوم هادئ',
-      },
-    ];
-  }
-
-  if (mode === 'balanced') {
-    return [
-      {
-        id: 'anchor_bal_prayers',
-        title: 'المحافظة على الصلوات الخمس',
-        subtitle: 'حضور متزن يضبط إيقاع يومك بالكامل',
+        id: 'anchor_db_quran',
+        title: 'ورد القرآن والسنن الرواتب',
+        subtitle: 'صفحتان بتدبّر وسنّة راتبة لصفاء القلب',
         domain: 'spirit',
-        estimatedMinutes: 25,
+        estimatedMinutes: 15,
         completed: false,
         completedAt: null,
         clarityReward: ACTION_CLARITY_REWARD,
         pointsReward: ACTION_POINTS_REWARD,
-        causalTag: 'انتظام الصلوات الخمس',
+        causalTag: 'ورد القرآن والسنن',
       },
-      buildLifestyleAnchor(primaryDrives, 'balanced'),
-      {
-        id: 'anchor_bal_finance',
-        title: 'انضباط الميزانية نحو أمنيتك الأولى',
-        subtitle: 'يوم بلا شراء اندفاعي يقربك من هدفك',
-        domain: 'finance',
-        estimatedMinutes: 5,
-        completed: false,
-        completedAt: null,
-        clarityReward: ACTION_CLARITY_REWARD,
-        pointsReward: ACTION_POINTS_REWARD,
-        causalTag: 'انضباط مالي نحو الأمنية',
-      },
+      buildLifestyleAnchor(primaryDrives, 'deepBuild'),
     ];
-  }
+  };
 
-  // deepBuild
-  return [
-    {
-      id: 'anchor_db_prayers',
-      title: 'الصلوات الخمس في وقتها بخشوع',
-      subtitle: 'تثبيت عمود اليوم مع التبكير والطمأنينة',
-      domain: 'spirit',
-      estimatedMinutes: 30,
-      completed: false,
-      completedAt: null,
-      clarityReward: ACTION_CLARITY_REWARD,
-      pointsReward: ACTION_POINTS_REWARD,
-      causalTag: 'ثبات الصلوات الخمس بخشوع',
-    },
-    {
-      id: 'anchor_db_quran',
-      title: 'ورد القرآن والسنن الرواتب',
-      subtitle: 'صفحتان بتدبّر وسنّة راتبة لصفاء القلب',
-      domain: 'spirit',
-      estimatedMinutes: 15,
-      completed: false,
-      completedAt: null,
-      clarityReward: ACTION_CLARITY_REWARD,
-      pointsReward: ACTION_POINTS_REWARD,
-      causalTag: 'ورد القرآن والسنن',
-    },
-    buildLifestyleAnchor(primaryDrives, 'deepBuild'),
-  ];
+  return buildBaseAnchors().map(adjustAnchor);
 }
 
-export function createDefaultSpiritState(mode: UserMode): SpiritState {
+export function createDefaultSpiritState(
+  mode: UserMode,
+  location?: PrayerLocation
+): SpiritState {
+  const chosenLocation: PrayerLocation = location ?? {
+    cityId: CITY_PRESETS.annaba.cityId,
+    label: CITY_PRESETS.annaba.label,
+    latitude: CITY_PRESETS.annaba.latitude,
+    longitude: CITY_PRESETS.annaba.longitude,
+    method: CITY_PRESETS.annaba.method,
+  };
   return {
-    location: {
-      cityId: CITY_PRESETS.annaba.cityId,
-      label: CITY_PRESETS.annaba.label,
-      latitude: CITY_PRESETS.annaba.latitude,
-      longitude: CITY_PRESETS.annaba.longitude,
-      method: CITY_PRESETS.annaba.method,
-    },
+    location: chosenLocation,
     activePrayerCount: mode === 'silentRebuild' ? 1 : 5,
     anchorPrayer: 'maghrib',
     consecutiveAnchorDays: 0,
@@ -366,7 +412,9 @@ export function createDefaultBodyState(): BodyState {
   };
 }
 
-export function createDefaultFocusState(): FocusState {
+export function createDefaultFocusState(dailyMinutesBudget?: DailyMinutesBudget): FocusState {
+  const defaultDuration =
+    dailyMinutesBudget && dailyMinutesBudget <= 30 ? 25 : 50;
   return {
     pyramid: {
       tenYear: 'بناء خبرة مهنية مستقلة وحياة متزنة صحياً ومالياً',
@@ -381,7 +429,7 @@ export function createDefaultFocusState(): FocusState {
       startedAt: null,
       endsAt: null,
       linkedWeeklyGoal: 'إتمام 4 جلسات تركيز عميق على المهمة الأهم',
-      durationMinutes: 50,
+      durationMinutes: defaultDuration,
     },
     completedBlocks: [],
   };
@@ -515,12 +563,25 @@ export function createDefaultGarageState(): GarageState {
 
 export function createDefaultQuranState(
   mode: UserMode,
-  nowIso: string = new Date().toISOString()
+  nowIso: string = new Date().toISOString(),
+  options?: {
+    trackMode?: QuranTrackMode;
+    seasonId?: SeasonId;
+  }
 ): QuranState {
   const tomorrowIso = new Date(new Date(nowIso).getTime() + 24 * 3600_000).toISOString();
+  const baseTarget = mode === 'silentRebuild' ? 2 : mode === 'balanced' ? 4 : 10;
+  const dailyPagesTarget =
+    options?.seasonId === 'ramadan'
+      ? mode === 'silentRebuild'
+        ? 4
+        : mode === 'balanced'
+          ? 10
+          : 20
+      : baseTarget;
   return {
-    trackMode: mode === 'deepBuild' ? 'hifz_review' : 'reading',
-    dailyPagesTarget: mode === 'silentRebuild' ? 2 : mode === 'balanced' ? 4 : 10,
+    trackMode: options?.trackMode ?? (mode === 'deepBuild' ? 'hifz_review' : 'reading'),
+    dailyPagesTarget,
     pagesReadToday: 0,
     lastReadDateKey: null,
     memorizedUnits: [
@@ -563,10 +624,11 @@ export function createDefaultQuranState(
 }
 
 export function createDefaultSeasonState(
-  nowIso: string = new Date().toISOString()
+  nowIso: string = new Date().toISOString(),
+  activeSeason: SeasonId = 'default'
 ): SeasonState {
   return {
-    activeSeason: 'default',
+    activeSeason,
     bodySeasonFocus: 'bulk',
     updatedAt: nowIso,
   };
@@ -589,8 +651,13 @@ export function buildInitialStateFromOnboarding(input: OnboardingInput): MizanSt
   const mode = classifyUserMode(input.prayerBaseline, input.struggleIntensity);
   const safeDrives: PrimaryDrive[] =
     input.primaryDrives.length > 0 ? input.primaryDrives : ['spirit_calm'];
+  const seasonId: SeasonId = input.seasonId ?? 'default';
+  const currency = input.preferredCurrency || input.firstWishlistItem.currency || 'ر.س';
 
-  const anchors = generateStarterAnchorsForMode(mode, safeDrives, input.sleepQuality);
+  const anchors = generateStarterAnchorsForMode(mode, safeDrives, input.sleepQuality, {
+    dailyMinutesBudget: input.dailyMinutesBudget,
+    seasonId,
+  });
 
   const wishlistName = input.firstWishlistItem.name.trim() || 'هدفي الأول';
   const wishlistPrice =
@@ -607,6 +674,48 @@ export function buildInitialStateFromOnboarding(input: OnboardingInput): MizanSt
     createdAt: now,
   });
 
+  const baseFinance = createDefaultFinanceState();
+  const finance: FinanceState =
+    typeof input.startingSavings === 'number' && Number.isFinite(input.startingSavings) && input.startingSavings >= 0
+      ? { ...baseFinance, availableBalance: Math.round(input.startingSavings) }
+      : baseFinance;
+
+  const baseFocus = createDefaultFocusState(input.dailyMinutesBudget);
+  const focus: FocusState = {
+    ...baseFocus,
+    ...(input.weeklyFocusGoal?.trim()
+      ? {
+          pyramid: {
+            ...baseFocus.pyramid,
+            week: input.weeklyFocusGoal.trim(),
+          },
+        }
+      : {}),
+  };
+
+  const baseQuran = createDefaultQuranState(mode, now, {
+    trackMode: input.quranTrackMode,
+    seasonId,
+  });
+  const quran: QuranState =
+    typeof input.quranDailyPages === 'number' && input.quranDailyPages > 0
+      ? { ...baseQuran, dailyPagesTarget: input.quranDailyPages }
+      : baseQuran;
+
+  const baseSeason = createDefaultSeasonState(now, seasonId);
+  const season: SeasonState = input.bodyGoalFocus
+    ? {
+        ...baseSeason,
+        bodySeasonFocus: input.bodyGoalFocus === 'lean_cut' ? 'cut' : 'bulk',
+      }
+    : baseSeason;
+
+  const baseModules = createDefaultEnabledModules();
+  const enabledModules: EnabledModules = {
+    wardrobe: input.enableWardrobe ?? baseModules.wardrobe,
+    garage: input.enableGarage ?? baseModules.garage,
+  };
+
   return {
     version: 6,
     onboarded: true,
@@ -617,6 +726,12 @@ export function buildInitialStateFromOnboarding(input: OnboardingInput): MizanSt
       prayerBaseline: input.prayerBaseline,
       struggleIntensity: input.struggleIntensity,
       sleepQuality: input.sleepQuality,
+      preferredCurrency: currency,
+      energyPeak: input.energyPeak,
+      dailyMinutesBudget: input.dailyMinutesBudget,
+      dailyRole: input.dailyRole,
+      mainDistraction: input.mainDistraction,
+      spendingStyle: input.spendingStyle,
       createdAt: now,
     },
     clarity: ENDOWED_START_CLARITY,
@@ -627,7 +742,7 @@ export function buildInitialStateFromOnboarding(input: OnboardingInput): MizanSt
         id: createEventId('wish'),
         name: wishlistName,
         price: wishlistPrice,
-        currency: input.firstWishlistItem.currency || 'ر.س',
+        currency,
         targetPoints: FIRST_WISHLIST_TARGET_POINTS,
         tier: 2,
         unlockedAt: null,
@@ -635,17 +750,17 @@ export function buildInitialStateFromOnboarding(input: OnboardingInput): MizanSt
       },
     ],
     lifeEvents: [openingEvent],
-    spirit: createDefaultSpiritState(mode),
+    spirit: createDefaultSpiritState(mode, input.cityLocation),
     shield: createDefaultShieldState(now),
-    finance: createDefaultFinanceState(),
+    finance,
     body: createDefaultBodyState(),
-    focus: createDefaultFocusState(),
+    focus,
     health: createDefaultHealthState(),
-    enabledModules: createDefaultEnabledModules(),
+    enabledModules,
     wardrobe: createDefaultWardrobeState(now),
     garage: createDefaultGarageState(),
-    quran: createDefaultQuranState(mode, now),
-    season: createDefaultSeasonState(now),
+    quran,
+    season,
     weeklyDiagnosis: null,
     widgets: createDefaultWidgetsConfig(),
     radarDismissedIds: [],

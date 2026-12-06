@@ -92,8 +92,6 @@ export const WaveBreakerOverlay: React.FC<WaveBreakerOverlayProps> = ({
     return () => clearInterval(interval);
   }, [open, covenant.active, covenant.endsAt]);
 
-  if (!open) return null;
-
   const breathPhase = BREATH_PHASES[phaseIndex];
   const wishlistSummary = closestWishlist
     ? calculateWishlistProgress(currentPoints, closestWishlist.targetPoints)
@@ -101,12 +99,19 @@ export const WaveBreakerOverlay: React.FC<WaveBreakerOverlayProps> = ({
   const covenantFinished = covenant.active && covenantRemainingMs === 0;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="كاسر الموجة — 90 ثانية"
-      className="fixed inset-0 z-50 flex justify-center bg-[#061817]"
-    >
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-label="كاسر الموجة — 90 ثانية"
+          initial={{ opacity: 0, scale: 0.92, borderRadius: '28px' }}
+          animate={{ opacity: 1, scale: 1, borderRadius: '0px' }}
+          exit={{ opacity: 0, scale: 0.92, borderRadius: '28px' }}
+          transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
+          style={{ transformOrigin: 'top left' }}
+          className="fixed inset-0 z-50 flex justify-center bg-[#061817] overflow-hidden"
+        >
       <div className="relative w-full max-w-[430px] min-h-[100dvh] flex flex-col justify-between px-5 pt-safe pb-safe bg-gradient-to-b from-[#0B2D2B] via-[#0F766E]/35 to-[#091518] overflow-y-auto no-scrollbar">
         {/* Top Bar */}
         <header className="flex items-center justify-between pt-2 pb-4">
@@ -342,6 +347,8 @@ export const WaveBreakerOverlay: React.FC<WaveBreakerOverlayProps> = ({
           )}
         </footer>
       </div>
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

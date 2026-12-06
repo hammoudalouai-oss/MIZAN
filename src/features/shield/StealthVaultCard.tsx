@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Eye, EyeOff, KeyRound, Lock, Plus, RotateCcw, Unlock } from 'lucide-react';
 import { hapticsService } from '../../services/hapticsService';
 import type { StealthVaultState } from '../../types/mizan';
+import { hashVaultPin, verifyVaultPin } from '../../utils/pinHash';
 
 interface StealthVaultCardProps {
   vault: StealthVaultState;
@@ -35,6 +36,20 @@ export const StealthVaultCard: React.FC<StealthVaultCardProps> = ({
 
   const [editingMsg, setEditingMsg] = useState(false);
   const [msgDraft, setMsgDraft] = useState(vault.personalMessage);
+  const [failedAttempts, setFailedAttempts] = useState<number>(() => {
+    try {
+      return Number(window.localStorage.getItem('mizan:v1:vault_fail_count') || '0');
+    } catch {
+      return 0;
+    }
+  });
+  const [lockUntilMs, setLockUntilMs] = useState<number>(() => {
+    try {
+      return Number(window.localStorage.getItem('mizan:v1:vault_lock_until') || '0');
+    } catch {
+      return 0;
+    }
+  });
 
   // First-time PIN setup if not configured yet
   if (!vault.pin) {
@@ -45,9 +60,9 @@ export const StealthVaultCard: React.FC<StealthVaultCardProps> = ({
             <KeyRound className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-[#F8FAFC]">الخزنة المحلية المشفرة</h3>
+            <h3 className="text-sm font-semibold text-[#F8FAFC]">الخزنة المحلية المحمية</h3>
             <p className="text-xs text-[#94A3B8]">
-              عيّن رمز PIN من 4 أرقام لحماية مساراتك ورسالتك الخاصة
+              عيّن رمز PIN من 4 أرقام لإخفاء مساراتك ورسالتك الخاصة (يُحفظ كـ Hash)
             </p>
           </div>
         </div>
@@ -59,10 +74,13 @@ export const StealthVaultCard: React.FC<StealthVaultCardProps> = ({
               setPinError('أدخل 4 أرقام فقط');
               return;
             }
-            hapticsService.success();
-            onSetPin(pinInput);
+            const rawPin = pinInput;
             setPinInput('');
             setPinError(null);
+            void hashVaultPin(rawPin).then((hashedPin) => {
+              hapticsService.success();
+              onSetPin(hashedPin);
+            });
           }}
           className="space-y-3"
         >
@@ -99,7 +117,7 @@ export const StealthVaultCard: React.FC<StealthVaultCardProps> = ({
             <Lock className="h-4.5 w-4.5 text-[#E5B869]" aria-hidden="true" />
             <div>
               <h3 className="text-sm font-semibold text-[#F8FAFC]">الخزنة المحلية مقفلة</h3>
-              <p className="text-xs text-[#64748B]">أدخل رمز PIN المكون من 4 أرقام للفتح</p>
+              <p className="text-xs text-[#8191A6]">أدخل رمز PIN المكون من 4 أرقام للفتح</p>
             </div>
           </div>
         </div>
@@ -107,15 +125,51 @@ export const StealthVaultCard: React.FC<StealthVaultCardProps> = ({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (pinInput === vault.pin) {
-              hapticsService.light();
-              onToggleLock(false);
-              setPinInput('');
-              setPinError(null);
-            } else {
-              hapticsService.medium();
-              setPinError('الرمز غير متطابق — حاول بهدوء');
+            const nowMs = Date.now();
+            if (lockUntilMs > nowMs) {
+              const sec = Math.ceil((lockUntilMs - nowMs) / 1000);
+              setPinError(`تم تأمين الخزنة مؤقتاً — انتظر ${sec} ثانية`);
+              return;
             }
+            const candidate = pinInput;
+            void verifyVaultPin(candidate, vault.pin).then((matched) => {
+              if (matched) {
+                hapticsService.light();
+                setFailedAttempts(0);
+                setLockUntilMs(0);
+                try {
+                  window.localStorage.removeItem('mizan:v1:vault_fail_count');
+                  window.localStorage.removeItem('mizan:v1:vault_lock_until');
+                } catch {
+                  // ignore
+                }
+                onToggleLock(false);
+                setPinInput('');
+                setPinError(null);
+              } else {
+                hapticsService.medium();
+                const nextFail = failedAttempts + 1;
+                setFailedAttempts(nextFail);
+                try {
+                  window.localStorage.setItem('mizan:v1:vault_fail_count', String(nextFail));
+                } catch {
+                  // ignore
+                }
+                if (nextFail >= 5) {
+                  const cooldownSec = Math.min(300, 30 * Math.pow(2, nextFail - 5));
+                  const nextLock = Date.now() + cooldownSec * 1000;
+                  setLockUntilMs(nextLock);
+                  try {
+                    window.localStorage.setItem('mizan:v1:vault_lock_until', String(nextLock));
+                  } catch {
+                    // ignore
+                  }
+                  setPinError(`محاولات خاطئة متعددة — انتظر ${cooldownSec} ثانية`);
+                } else {
+                  setPinError(`الرمز غير متطابق (${5 - nextFail} محاولات متبقية)`);
+                }
+              }
+            });
           }}
           className="flex items-center gap-2"
         >

@@ -1,5 +1,6 @@
 import type { MizanState } from '../types/mizan';
 import { getLocalDateKeyForLocation } from './prayerEngine';
+import { isoToLocalDateKey } from '../utils/dateKey';
 
 export type RadarPatternKind =
   | 'relapse_fajr_drift'
@@ -35,7 +36,7 @@ export function evaluateProactiveRadar(
 
   // Check if user skipped workout today
   const workedOutToday = state.body.workouts.some(
-    (w) => w.createdAt.slice(0, 10) === todayKey
+    (w) => isoToLocalDateKey(w.createdAt) === todayKey
   );
 
   // Check delayed/missed Isha or historical late-night causalTags in last 14 days

@@ -52,10 +52,23 @@ export function calculateVehicleHealth(vehicle: VehicleProfile): {
     const usedKm = Math.max(0, vehicle.odometerKm - interval.lastServiceKm);
     const remainingKm = interval.intervalKm - usedKm;
     const rawPct = Math.round((remainingKm / Math.max(1, interval.intervalKm)) * 100);
-    const remainingPercent = Math.max(0, Math.min(100, rawPct));
+    const kmRemainingPercent = Math.max(0, Math.min(100, rawPct));
+    const defaultMonths =
+      interval.key === 'engine_oil' || interval.key === 'filters' ? 6 : 12;
+    const intervalMonths = interval.intervalMonths ?? defaultMonths;
+    const monthsElapsed = interval.lastServiceDate
+      ? Math.max(
+          0,
+          (Date.now() - new Date(interval.lastServiceDate).getTime()) / (30 * 24 * 3600_000)
+        )
+      : 0;
+    const timeRemainingPercent = interval.lastServiceDate
+      ? Math.max(0, Math.round(((intervalMonths - monthsElapsed) / intervalMonths) * 100))
+      : 100;
+    const remainingPercent = Math.min(kmRemainingPercent, timeRemainingPercent);
 
     let status: VehicleServiceHealth['status'] = 'healthy';
-    if (remainingKm <= 0) {
+    if (remainingKm <= 0 || remainingPercent === 0) {
       status = 'overdue';
     } else if (remainingPercent <= 15) {
       status = 'due_soon';
@@ -92,7 +105,8 @@ export function evaluateGarageModGate(
   modName: string,
   modPrice: number,
   availableBalance: number,
-  emergencyReserve: number
+  emergencyReserve: number,
+  currency: string = 'ر.س'
 ): GarageModGateResult {
   const cleanName = modName.trim() || 'تعديل / إكسسوار المركبة';
   const safePrice = Number.isFinite(modPrice) && modPrice > 0 ? Math.round(modPrice) : 0;
@@ -114,7 +128,7 @@ export function evaluateGarageModGate(
       reason: 'maintenance_priority',
       headline:
         'الأولوية لصيانة المركبة أولاً قبل التعديلات الشكلية لضمان الأمان وتقليل التكلفة',
-      detail: `بند «${topUrgent.label}» يحتاج عناية قريباً (${remainingLabel}) بتكلفة تقديرية ${topUrgent.estimatedCost} ر.س. تأجيل «${cleanName}» يحفظ أمانك وميزانيتك.`,
+      detail: `بند «${topUrgent.label}» يحتاج عناية قريباً (${remainingLabel}) بتكلفة تقديرية ${topUrgent.estimatedCost} ${currency}. تأجيل «${cleanName}» يحفظ أمانك وميزانيتك.`,
       priorityMaintenanceItem: {
         key: topUrgent.key,
         label: topUrgent.label,
@@ -130,7 +144,7 @@ export function evaluateGarageModGate(
       allowed: false,
       reason: 'reserve_protection',
       headline: 'حماية ميزانية الصيانة والطوارئ أولاً',
-      detail: `سعر «${cleanName}» (${safePrice} ر.س) يتجاوز الرصيد الحر المتاح بعد احتياطي الطوارئ (${freeSpendable} ر.س).`,
+      detail: `سعر «${cleanName}» (${safePrice} ${currency}) يتجاوز الرصيد الحر المتاح بعد احتياطي الطوارئ (${freeSpendable} ${currency}).`,
       priorityMaintenanceItem: null,
     };
   }

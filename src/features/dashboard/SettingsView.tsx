@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { localDateKey } from '../../utils/dateKey';
 import {
   Activity,
   CalendarClock,
@@ -32,7 +33,19 @@ import { SyncStatusIndicator } from '../../components/SyncStatusIndicator';
 import { getClarityVisualProfile } from '../../engine/clarityEngine';
 import { CITY_PRESETS } from '../../engine/prayerEngine';
 import { SEASON_PROFILES, applySeasonCalibration } from '../../engine/seasonEngine';
+import {
+  getApiBaseUrl,
+  getGeminiApiKey,
+  resolveApiUrl,
+  setApiBaseUrl,
+  setGeminiApiKey,
+} from '../../services/apiClient';
 import { hapticsService } from '../../services/hapticsService';
+import {
+  getRetentionPreferences,
+  loadLocalChurnPrediction,
+  setRetentionOptIn,
+} from '../../core/churn';
 import type {
   BodySeasonFocus,
   CityId,
@@ -137,9 +150,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onImportBackupState,
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'prefs' | 'cloud' | 'system'>('prefs');
   const [testLabOpen, setTestLabOpen] = useState(false);
   const [gpsStatus, setGpsStatus] = useState<string | null>(null);
   const [labFeedback, setLabFeedback] = useState<string | null>(null);
+  const [apiUrlDraft, setApiUrlDraft] = useState(() => getApiBaseUrl());
+  const [geminiKeyDraft, setGeminiKeyDraft] = useState(() => getGeminiApiKey());
+  const [apiCheckStatus, setApiCheckStatus] = useState<string | null>(null);
+  const [apiCheckBusy, setApiCheckBusy] = useState(false);
+  const [retentionOptIn, setRetentionOptInState] = useState(
+    () => getRetentionPreferences().optIn
+  );
+  const churnPrediction = loadLocalChurnPrediction();
 
   const currentMode: UserMode = state.profile?.mode ?? 'balanced';
   const clarityVisual = getClarityVisualProfile(state.clarity);
@@ -179,7 +201,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <div className="space-y-5 pb-4">
+    <div className="space-y-4 pb-4">
+      {/* Segmented Settings Categories (Chunking + Progressive Disclosure) */}
+      <div
+        role="tablist"
+        aria-label="أقسام الإعدادات"
+        className="liquid-glass-pill p-1 rounded-2xl grid grid-cols-3 gap-1"
+      >
+        {(
+          [
+            { id: 'prefs', label: 'التفضيلات' },
+            { id: 'cloud', label: 'السحابة والخادم' },
+            { id: 'system', label: 'البيانات والنظام' },
+          ] as const
+        ).map((t) => {
+          const active = settingsTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => {
+                hapticsService.selection();
+                setSettingsTab(t.id);
+              }}
+              className={`min-h-[40px] rounded-xl text-xs font-semibold transition-all ${
+                active
+                  ? 'liquid-glass-active text-[#E5B869]'
+                  : 'text-[#94A3B8] hover:text-[#CBD5E1]'
+              }`}
+            >
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {settingsTab === 'cloud' && (
+      <div className="space-y-4">
       {/* Detailed Local Sync Status Indicator */}
       <SyncStatusIndicator variant="detailed" />
 
@@ -267,6 +327,146 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
       </section>
 
+      {/* AI Backend Endpoint (Useful for APK / Local Dev) */}
+      <section className="mizan-card rounded-3xl p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-[#F8FAFC]">
+              خادم الذكاء الاصطناعي (AI Server URL)
+            </h3>
+            <p className="text-[11px] text-[#94A3B8] mt-0.5">
+              اختياري لنسخة أندرويد APK — اتركه فارغاً لاستخدام الخادم الافتراضي على الويب
+            </p>
+          </div>
+          <Sparkles className="h-4 w-4 text-[#2DD4BF] shrink-0" aria-hidden="true" />
+        </div>
+
+        <input
+          type="url"
+          dir="ltr"
+          placeholder="http://localhost:3000"
+          value={apiUrlDraft}
+          onChange={(e) => {
+            setApiUrlDraft(e.target.value);
+            setApiCheckStatus(null);
+          }}
+          className="w-full h-11 rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs font-mono text-[#E2E8F0] placeholder:text-[#8191A6] outline-none focus:border-[#2DD4BF]/60"
+        />
+
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              hapticsService.selection();
+              const saved = setApiBaseUrl(apiUrlDraft);
+              setApiUrlDraft(saved);
+              setApiCheckStatus(
+                saved
+                  ? `تم حفظ رابط الخادم: ${saved}`
+                  : apiUrlDraft.trim()
+                    ? 'صيغة الرابط غير صالحة (يجب أن تبدأ بـ http:// أو https://).'
+                    : 'تمت استعادة الرابط الافتراضي.'
+              );
+            }}
+            className="min-h-[40px] rounded-xl bg-[#2DD4BF] text-[#0B0F14] text-xs font-semibold active:scale-95 transition-all"
+          >
+            حفظ
+          </button>
+
+          <button
+            type="button"
+            disabled={apiCheckBusy}
+            onClick={async () => {
+              hapticsService.selection();
+              setApiBaseUrl(apiUrlDraft);
+              setApiCheckBusy(true);
+              setApiCheckStatus(null);
+              try {
+                const res = await fetch(resolveApiUrl('/api/health'));
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const health = (await res.json()) as {
+                  ok?: boolean;
+                  geminiConfigured?: boolean;
+                };
+                setApiCheckStatus(
+                  health.geminiConfigured
+                    ? 'تم الاتصال بالخادم بنجاح — مفتاح Gemini مفعّل وجاهز.'
+                    : 'تم الاتصال بالخادم، لكن مفتاح GEMINI_API_KEY غير مضبوط على الخادم.'
+                );
+                hapticsService.success();
+              } catch (err) {
+                setApiCheckStatus(
+                  `تعذر الاتصال بالخادم (${err instanceof Error ? err.message : 'خطأ شبكة'}).`
+                );
+              } finally {
+                setApiCheckBusy(false);
+              }
+            }}
+            className="min-h-[40px] rounded-xl bg-white/[0.05] border border-white/[0.08] text-xs font-medium text-[#CBD5E1] disabled:opacity-50 active:scale-95 transition-all"
+          >
+            {apiCheckBusy ? 'يفحص...' : 'اختبار الاتصال'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              hapticsService.selection();
+              setApiBaseUrl('');
+              setApiUrlDraft('');
+              setApiCheckStatus('تم مسح الرابط المخصص.');
+            }}
+            className="min-h-[40px] rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs font-medium text-[#94A3B8] active:scale-95 transition-all"
+          >
+            مسح
+          </button>
+        </div>
+
+        {apiCheckStatus && (
+          <p className="text-[11px] text-[#2DD4BF] bg-[#2DD4BF]/10 border border-[#2DD4BF]/25 rounded-xl px-3 py-2">
+            {apiCheckStatus}
+          </p>
+        )}
+
+        <div className="pt-3 border-t border-white/[0.06] space-y-2">
+          <div>
+            <h4 className="text-xs font-semibold text-[#F8FAFC]">
+              مفتاح Gemini الشخصي (يعمل مباشرة على الهاتف)
+            </h4>
+            <p className="text-[11px] text-[#94A3B8] mt-0.5">
+              اختياري: أضف مفتاح Gemini API لتشغيل الذكاء الاصطناعي مباشرة دون خادم خارجي.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="password"
+              dir="ltr"
+              placeholder="AIza..."
+              value={geminiKeyDraft}
+              onChange={(e) => setGeminiKeyDraft(e.target.value)}
+              className="flex-1 h-10 rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs font-mono text-[#E2E8F0] placeholder:text-[#8191A6] outline-none focus:border-[#2DD4BF]/60"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                hapticsService.selection();
+                const saved = setGeminiApiKey(geminiKeyDraft);
+                setGeminiKeyDraft(saved);
+                setApiCheckStatus(
+                  saved ? 'تم حفظ مفتاح Gemini الشخصي بنجاح.' : 'تم مسح مفتاح Gemini الشخصي.'
+                );
+              }}
+              className="min-h-[40px] px-3.5 rounded-xl bg-[#E5B869] text-[#0B0F14] text-xs font-semibold active:scale-95 transition-all shrink-0"
+            >
+              حفظ المفتاح
+            </button>
+          </div>
+        </div>
+      </section>
+      </div>
+      )}
+
+      {settingsTab === 'prefs' && (
+      <div className="space-y-4">
       {/* V4 Dynamic Seasons Engine Selector */}
       <section className="mizan-card rounded-3xl p-5 space-y-4">
         <div className="flex items-center gap-2.5">
@@ -281,7 +481,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2">
+        <div className="grid grid-cols-2 gap-2">
           {SEASON_KEYS.map((sKey) => {
             const meta = SEASON_PROFILES[sKey];
             const active = state.season.activeSeason === sKey;
@@ -294,19 +494,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onSelectSeason(sKey);
                 }}
                 aria-pressed={active}
-                className={`rounded-2xl p-3.5 text-right transition-all active:scale-[0.985] ${
+                className={`rounded-2xl p-3 text-right transition-all active:scale-[0.985] ${
                   active
                     ? 'bg-[#2DD4BF]/[0.12] border border-[#2DD4BF]/50'
                     : 'bg-white/[0.025] border border-white/[0.06] hover:border-white/15'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[#F8FAFC]">{meta.title}</span>
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-xs font-semibold text-[#F8FAFC] truncate">
+                    {meta.shortLabel}
+                  </span>
                   {active && (
-                    <span className="text-[10.5px] font-semibold text-[#2DD4BF]">نشط الآن</span>
+                    <span className="h-2 w-2 rounded-full bg-[#2DD4BF] shrink-0" />
                   )}
                 </div>
-                <p className="text-[11px] text-[#94A3B8] mt-1 leading-relaxed">
+                <p className="text-[11px] text-[#94A3B8] mt-1 line-clamp-2 leading-snug">
                   {meta.subtitle}
                 </p>
               </button>
@@ -488,9 +690,112 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {gpsStatus && <p className="text-[11px] text-[#94A3B8]">{gpsStatus}</p>}
-      </section>
 
-      {/* Collapsible Developer Design & Test Lab (Progressive Disclosure) */}
+        {/* Fiqh Calculation Method & Asr Madhhab */}
+        <div className="pt-3 border-t border-white/[0.06] space-y-2.5">
+          <p className="text-xs font-medium text-[#CBD5E1]">طريقة الحساب والمذهب الفقهي</p>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                { id: 'algeria', label: 'الجزائر (18°/17°)' },
+                { id: 'mwl', label: 'رابطة العالم الإسلامي' },
+                { id: 'makkah', label: 'أم القرى (مكة)' },
+                { id: 'egypt', label: 'الهيئة المصرية' },
+              ] as const
+            ).map((m) => {
+              const active = state.spirit.location.method === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    hapticsService.selection();
+                    onSelectCity({ ...state.spirit.location, method: m.id });
+                  }}
+                  className={`min-h-[38px] rounded-xl px-2.5 text-[11px] font-medium transition-all ${
+                    active
+                      ? 'bg-[#2DD4BF]/15 border border-[#2DD4BF]/50 text-[#F8FAFC]'
+                      : 'bg-white/[0.03] border border-white/[0.06] text-[#94A3B8]'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                { id: 'standard', label: 'العصر: جمهور الفقهاء' },
+                { id: 'hanafi', label: 'العصر: المذهب الحنفي' },
+              ] as const
+            ).map((madhhab) => {
+              const active = (state.spirit.location.asrMadhhab ?? 'standard') === madhhab.id;
+              return (
+                <button
+                  key={madhhab.id}
+                  type="button"
+                  onClick={() => {
+                    hapticsService.selection();
+                    onSelectCity({ ...state.spirit.location, asrMadhhab: madhhab.id });
+                  }}
+                  className={`min-h-[38px] rounded-xl px-2.5 text-[11px] font-medium transition-all ${
+                    active
+                      ? 'bg-[#E5B869]/15 border border-[#E5B869]/50 text-[#F8FAFC]'
+                      : 'bg-white/[0.03] border border-white/[0.06] text-[#94A3B8]'
+                  }`}
+                >
+                  {madhhab.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+      </div>
+      )}
+
+      {settingsTab === 'system' && (
+      <div className="space-y-4">
+      <section className="mizan-card rounded-3xl p-5 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-[#F8FAFC]">
+              التذكيرات الذكية والخصوصية (Opt-In)
+            </h3>
+            <p className="text-[11px] text-[#94A3B8] mt-0.5 leading-relaxed">
+              تُحسب احتمالية الغد وتعرّف شبكة المنزل (SHA-256) محلياً فقط عند تفعيل هذا الخيار، وتُرسل إحصاءات مجهولة الهوية بدون بيانات شخصية.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={retentionOptIn}
+            onClick={() => {
+              hapticsService.selection();
+              const next = setRetentionOptIn(!retentionOptIn);
+              setRetentionOptInState(next.optIn);
+            }}
+            className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
+              retentionOptIn ? 'bg-[#2DD4BF]' : 'bg-white/10'
+            }`}
+          >
+            <span
+              className={`block h-5 w-5 rounded-full bg-[#0B0F14] shadow transition-transform mt-1 ${
+                retentionOptIn ? '-translate-x-6' : '-translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+        {churnPrediction && (
+          <div className="rounded-xl bg-[#0B0F14]/70 border border-white/[0.06] px-3 py-2 flex items-center justify-between text-[11px] text-[#CBD5E1] tabular-nums">
+            <span>احتمالية الاستمرار غداً: {Math.round(churnPrediction.latestTomorrowProb * 100)}%</span>
+            <span>المصدر: {churnPrediction.openSource}</span>
+          </div>
+        )}
+      </section>
+      {/* Collapsible Developer Design & Test Lab (DEV only) */}
+      {import.meta.env.DEV && (
       <section className="mizan-card rounded-3xl p-5 space-y-4">
         <button
           type="button"
@@ -521,9 +826,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {state.clarity}%
             </span>
             {testLabOpen ? (
-              <ChevronUp className="h-4 w-4 text-[#64748B]" aria-hidden="true" />
+              <ChevronUp className="h-4 w-4 text-[#8191A6]" aria-hidden="true" />
             ) : (
-              <ChevronDown className="h-4 w-4 text-[#64748B]" aria-hidden="true" />
+              <ChevronDown className="h-4 w-4 text-[#8191A6]" aria-hidden="true" />
             )}
           </div>
         </button>
@@ -761,7 +1066,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="pt-4 border-t border-white/[0.06] space-y-3">
           <div>
             <p className="text-xs font-medium text-[#F1F5F9]">معاينة أوضاع التكيّف الذكي</p>
-            <p className="text-[11px] text-[#64748B] mt-0.5">
+            <p className="text-[11px] text-[#8191A6] mt-0.5">
               بدّل الوضع لترى كيف تتكيّف خطوات «اليوم» وشريط الصلوات تلقائياً
             </p>
           </div>
@@ -788,7 +1093,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <span className="text-xs font-semibold text-[#F8FAFC]">
                       {option.arabicLabel}
                     </span>
-                    <span className="text-[11px] font-mono text-[#64748B]">{option.id}</span>
+                    <span className="text-[11px] font-mono text-[#8191A6]">{option.id}</span>
                   </div>
                   <p className="text-[11px] text-[#94A3B8] mt-1">{option.description}</p>
                 </button>
@@ -799,6 +1104,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
         )}
       </section>
+      )}
 
       {/* 20-Tool Suite & Local JSON Backup */}
       <section className="mizan-card rounded-3xl p-5 space-y-3 border border-[#E5B869]/20">
@@ -834,7 +1140,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="button"
               onClick={() => {
                 hapticsService.medium();
-                const dateTag = new Date().toISOString().slice(0, 10);
+                const dateTag = localDateKey();
                 const blob = new Blob([JSON.stringify(state, null, 2)], {
                   type: 'application/json',
                 });
@@ -932,6 +1238,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
       </section>
+      </div>
+      )}
     </div>
   );
 };

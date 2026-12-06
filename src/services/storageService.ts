@@ -197,6 +197,19 @@ function normalizeMizanState(raw: MizanState): MizanState {
 }
 
 export const storageService = {
+  /** Reads only the locally stored Ghost Camera photos (no state change, no sync events). */
+  peekLocalPhotos(): MizanState['health']['photos'] {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as Partial<MizanState>;
+      return Array.isArray(parsed.health?.photos) ? parsed.health.photos : [];
+    } catch {
+      return [];
+    }
+  },
+
   loadState(): MizanState | null {
     bindNetworkEvents();
     if (typeof window === 'undefined') return null;

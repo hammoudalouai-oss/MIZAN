@@ -145,7 +145,7 @@ export const SmartGarageView: React.FC<SmartGarageViewProps> = ({
                       setEditingName(true);
                     }}
                     aria-label="تعديل اسم المركبة"
-                    className="h-7 w-7 flex items-center justify-center rounded-lg text-[#64748B] hover:text-[#CBD5E1]"
+                    className="h-7 w-7 flex items-center justify-center rounded-lg text-[#8191A6] hover:text-[#CBD5E1]"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
                   </button>
@@ -169,7 +169,8 @@ export const SmartGarageView: React.FC<SmartGarageViewProps> = ({
               )}
               <p className="text-[11px] text-[#94A3B8] mt-0.5 tabular-nums">
                 {VEHICLE_TYPE_LABELS[vehicle.type]} · العداد الحالي{' '}
-                {vehicle.odometerKm.toLocaleString('en-US')} كم
+                {vehicle.odometerKm.toLocaleString('en-US')} كم ·{' '}
+                {vehicle.oilSpec || '5W-30'} · {vehicle.tirePsi || '32 PSI'}
               </p>
             </div>
           </div>
@@ -182,7 +183,7 @@ export const SmartGarageView: React.FC<SmartGarageViewProps> = ({
             >
               {health.overallHealthPercent}%
             </span>
-            <p className="text-[10px] text-[#64748B]">جاهزية الصيانة</p>
+            <p className="text-[11px] text-[#8191A6]">جاهزية الصيانة</p>
           </div>
         </div>
 
@@ -289,7 +290,7 @@ export const SmartGarageView: React.FC<SmartGarageViewProps> = ({
                 value={expenseNote}
                 onChange={(e) => setExpenseNote(e.target.value)}
                 placeholder="ملاحظة (اختياري)"
-                className="col-span-2 min-h-[42px] rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none"
+                className="col-span-2 min-h-[42px] rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6] focus:outline-none"
               />
             </div>
 
@@ -310,7 +311,7 @@ export const SmartGarageView: React.FC<SmartGarageViewProps> = ({
             <Wrench className="h-4 w-4 text-[#2DD4BF]" aria-hidden="true" />
             <h3 className="text-sm font-semibold text-[#F8FAFC]">حلقات الصيانة التنبؤية</h3>
           </div>
-          <span className="text-[11px] text-[#64748B]">كل 8–40 ألف كم</span>
+          <span className="text-[11px] text-[#8191A6]">كل 8–40 ألف كم</span>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -508,7 +509,7 @@ export const SmartGarageView: React.FC<SmartGarageViewProps> = ({
               <div key={log.id} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-[#F1F5F9] truncate">{log.note}</p>
-                  <p className="text-[11px] text-[#64748B] tabular-nums">
+                  <p className="text-[11px] text-[#8191A6] tabular-nums">
                     عند {log.odometerKm.toLocaleString('en-US')} كم
                   </p>
                 </div>

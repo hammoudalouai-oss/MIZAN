@@ -95,7 +95,7 @@ export const BaseWidgetCard: React.FC<BaseWidgetCardProps> = ({
               className={`h-7 w-7 rounded-lg flex items-center justify-center transition-colors ${
                 isPinned
                   ? 'bg-[#E5B869]/15 text-[#E5B869]'
-                  : 'bg-white/[0.04] text-[#64748B] hover:text-[#CBD5E1]'
+                  : 'bg-white/[0.04] text-[#8191A6] hover:text-[#CBD5E1]'
               }`}
             >
               <Pin className="h-3 w-3" aria-hidden="true" />
@@ -110,7 +110,7 @@ export const BaseWidgetCard: React.FC<BaseWidgetCardProps> = ({
           )}
 
           <span
-            className="text-[10.5px] font-semibold whitespace-nowrap"
+            className="text-[11px] font-semibold whitespace-nowrap"
             style={{ color: accentColor }}
           >
             {statusText}
