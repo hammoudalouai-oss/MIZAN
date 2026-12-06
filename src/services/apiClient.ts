@@ -47,6 +47,16 @@ export function isLocalApkHost(): boolean {
   return window.location.hostname === 'mizan.local';
 }
 
+export function isLocalApkRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (isLocalApkHost()) return true;
+  if (window.location.protocol === 'capacitor:' || window.location.protocol === 'file:') {
+    return true;
+  }
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
+}
+
 export function getGeminiApiKey(): string {
   if (typeof window === 'undefined') return '';
   try {

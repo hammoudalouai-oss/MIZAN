@@ -31,7 +31,23 @@ import { localDateKey } from '../../utils/dateKey';
 import {
   hashVaultPin,
   verifyVaultPin,
+  verifyVaultPinWithStatus,
 } from '../../utils/pinHash';
+import {
+  HANDOFF_CLIPBOARD_MAX_BYTES,
+  HANDOFF_LINK_MAX_BYTES,
+  appendIngestedEventId,
+  buildMizanIngestUrl,
+  computeHandoffRewards,
+  decodeVerifiedHandoff,
+  encodeEcosystemEvent,
+  extractHandoffFromUrl,
+  isDuplicateHandoffEvent,
+  sortWorkoutsSafely,
+  validateEcosystemEvent,
+  type EcosystemEventV2,
+} from '../../ecosystem/mizanBridge';
+import { calculateMuscleRecovery } from '../bodyEngine';
 
 describe('Mizan Onboarding & Classifier', () => {
   it('classifies hidden user modes accurately without exposing clinical labels', () => {
@@ -116,12 +132,34 @@ describe('Mizan Clarity Bounds', () => {
 });
 
 describe('Stealth Vault PIN Hashing', () => {
-  it('hashes PIN with a salt and verifies matching vs non-matching PINs', async () => {
+  it('hashes PIN with PBKDF2-SHA-256 and verifies matching vs non-matching PINs', async () => {
     const hashed = await hashVaultPin('4829');
     expect(hashed).not.toBe('4829');
-    expect(hashed.startsWith('sha256$')).toBe(true);
+    expect(hashed.startsWith('pbkdf2$210000$')).toBe(true);
     expect(await verifyVaultPin('4829', hashed)).toBe(true);
     expect(await verifyVaultPin('0000', hashed)).toBe(false);
+
+    const status = await verifyVaultPinWithStatus('4829', hashed);
+    expect(status.valid).toBe(true);
+    expect(status.needsRehash).toBe(false);
+  });
+
+  it('verifies legacy sha256$ hashes and flags them for transparent PBKDF2 rehash', async () => {
+    const salt = 'a1b2c3d4e5f6';
+    const data = new TextEncoder().encode(`${salt}:4829:mizan_vault_v1`);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    const hex = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    const legacyStored = `sha256$${salt}$${hex}`;
+
+    const ok = await verifyVaultPinWithStatus('4829', legacyStored);
+    expect(ok.valid).toBe(true);
+    expect(ok.needsRehash).toBe(true);
+
+    const bad = await verifyVaultPinWithStatus('0000', legacyStored);
+    expect(bad.valid).toBe(false);
+    expect(bad.needsRehash).toBe(false);
   });
 
   it('rejects legacy unhashed plaintext PINs', async () => {
@@ -353,3 +391,287 @@ describe('Prayer, Season, and Weekly Diagnosis Engines', () => {
     expect(retryOffer.offerType).toBe('free_retry_shield');
   });
 });
+
+describe('Verified Handoff v2 Protocol & Receiver', () => {
+  const encodeRawJson = (obj: unknown): string => {
+    const bytes = new TextEncoder().encode(JSON.stringify(obj));
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  };
+
+  it('builds /ingest#<token> link without query params and parses valid v2 handoff', () => {
+    const now = new Date('2026-12-06T12:00:00Z');
+    const ev: EcosystemEventV2 = {
+      v: 2,
+      id: 'azm_evt_001',
+      sourceApp: 'azm',
+      domain: 'body',
+      eventType: 'workout_logged',
+      title: 'حصة دفع (Push)',
+      createdAt: now.toISOString(),
+      workouts: [
+        {
+          id: 'wrk_azm_1',
+          split: 'push',
+          muscles: ['chest', 'shoulders'],
+          rating: 'full',
+          exercises: [{ name: 'Bench Press', sets: 3, reps: 8, weightKg: 80 }],
+          source: 'csv',
+          pointsAwarded: 9999, // ignored by receiver
+          createdAt: now.toISOString(),
+        },
+      ],
+    };
+
+    const url = buildMizanIngestUrl(ev, 'https://mizan.run.app');
+    expect(url.startsWith('https://mizan.run.app/ingest#')).toBe(true);
+    expect(url).not.toContain('?');
+
+    const parsed = extractHandoffFromUrl(url, now.getTime());
+    expect(parsed?.ok).toBe(true);
+    if (parsed?.ok) {
+      expect(parsed.event.v).toBe(2);
+      expect(parsed.event.workouts?.[0]?.pointsAwarded).toBe(30);
+    }
+  });
+
+  it('computes MIZAN-side daily-capped rewards (30 pts/session max 100/day, +3 clarity max +8/day)', () => {
+    const now = new Date('2026-12-06T14:00:00Z');
+    const first = computeHandoffRewards(1, [], now);
+    expect(first.pointsDelta).toBe(30);
+    expect(first.clarityDelta).toBe(3);
+
+    const existingEvents = [
+      createLifeEvent({
+        domain: 'body',
+        eventType: 'ecosystem_handoff_import',
+        pointsDelta: 90,
+        clarityDelta: 6,
+        causalTag: 'previous imports',
+        createdAt: now.toISOString(),
+      }),
+    ];
+    const capped = computeHandoffRewards(2, existingEvents, now);
+    expect(capped.pointsDelta).toBe(10); // 100 - 90
+    expect(capped.clarityDelta).toBe(2); // 8 - 6
+  });
+
+  it('enforces replay protection using ingestedEventIds', () => {
+    let ids: string[] = [];
+    expect(isDuplicateHandoffEvent('azm_evt_001', ids)).toBe(false);
+    ids = appendIngestedEventId(ids, 'azm_evt_001');
+    expect(isDuplicateHandoffEvent('azm_evt_001', ids)).toBe(true);
+  });
+
+  it('enforces transport size limits (>8 KB link and >64 KB clipboard)', () => {
+    const oversizedLinkToken = 'a'.repeat(HANDOFF_LINK_MAX_BYTES + 1);
+    const linkRes = extractHandoffFromUrl(`https://mizan.run.app/ingest#${oversizedLinkToken}`);
+    expect(linkRes?.ok).toBe(false);
+    if (linkRes && !linkRes.ok) expect(linkRes.reason).toBe('size_exceeded');
+
+    const oversizedClipToken = 'b'.repeat(HANDOFF_CLIPBOARD_MAX_BYTES + 1);
+    const clipRes = decodeVerifiedHandoff(oversizedClipToken, 'clipboard');
+    expect(clipRes.ok).toBe(false);
+    if (!clipRes.ok) expect(clipRes.reason).toBe('size_exceeded');
+  });
+
+  it('rejects prototype pollution, invalid domain/sourceApp, bad bounds, oversized session counts, and out-of-window dates', () => {
+    const nowMs = Date.parse('2026-12-06T12:00:00Z');
+
+    // __proto__ via JSON.parse
+    const protoParsed = JSON.parse(
+      '{"v":2,"id":"azm_proto_1","sourceApp":"azm","domain":"body","eventType":"workout_logged","title":"x","createdAt":"2026-12-06T12:00:00Z","__proto__":{"polluted":true}}'
+    );
+    const protoRes = validateEcosystemEvent(protoParsed, nowMs);
+    expect(protoRes.ok).toBe(false);
+    if (!protoRes.ok) expect(protoRes.reason).toBe('prototype_pollution');
+
+    // Invalid sourceApp / domain
+    expect(
+      validateEcosystemEvent(
+        {
+          v: 2,
+          id: 'azm_bad_src_1',
+          sourceApp: 'evil_app',
+          domain: 'body',
+          eventType: 'workout_logged',
+          title: 'x',
+          createdAt: '2026-12-06T12:00:00Z',
+        },
+        nowMs
+      ).ok
+    ).toBe(false);
+
+    expect(
+      validateEcosystemEvent(
+        {
+          v: 2,
+          id: 'azm_bad_dom_1',
+          sourceApp: 'azm',
+          domain: 'unknown_domain',
+          eventType: 'workout_logged',
+          title: 'x',
+          createdAt: '2026-12-06T12:00:00Z',
+        },
+        nowMs
+      ).ok
+    ).toBe(false);
+
+    // weightKg: 5000 or NaN/Infinity (JSON.stringify turns Infinity into null)
+    const heavyRes = validateEcosystemEvent(
+      {
+        v: 2,
+        id: 'azm_heavy_1',
+        sourceApp: 'azm',
+        domain: 'body',
+        eventType: 'workout_logged',
+        title: 'x',
+        createdAt: '2026-12-06T12:00:00Z',
+        workouts: [
+          {
+            id: 'w1',
+            split: 'push',
+            muscles: ['chest'],
+            rating: 'full',
+            createdAt: '2026-12-06T12:00:00Z',
+            exercises: [{ name: 'Squat', sets: 3, reps: 5, weightKg: 5000 }],
+          },
+        ],
+      },
+      nowMs
+    );
+    expect(heavyRes.ok).toBe(false);
+
+    const nanRes = validateEcosystemEvent(
+      {
+        v: 2,
+        id: 'azm_nan_001',
+        sourceApp: 'azm',
+        domain: 'body',
+        eventType: 'workout_logged',
+        title: 'x',
+        createdAt: '2026-12-06T12:00:00Z',
+        workouts: [
+          {
+            id: 'w1',
+            split: 'push',
+            muscles: ['chest'],
+            rating: 'full',
+            createdAt: '2026-12-06T12:00:00Z',
+            exercises: [{ name: 'Squat', sets: 3, reps: Number.NaN, weightKg: 100 }],
+          },
+        ],
+      },
+      nowMs
+    );
+    expect(nanRes.ok).toBe(false);
+
+    // 21 sessions (> 20 limit)
+    const twentyOneSessions = Array.from({ length: 21 }, (_, idx) => ({
+      id: `w_${idx}`,
+      split: 'push',
+      muscles: ['chest'],
+      rating: 'full',
+      createdAt: '2026-12-06T12:00:00Z',
+    }));
+    expect(
+      validateEcosystemEvent(
+        {
+          v: 2,
+          id: 'azm_21_sess',
+          sourceApp: 'azm',
+          domain: 'body',
+          eventType: 'workout_logged',
+          title: 'x',
+          createdAt: '2026-12-06T12:00:00Z',
+          workouts: twentyOneSessions,
+        },
+        nowMs
+      ).ok
+    ).toBe(false);
+
+    // Non-string createdAt
+    expect(
+      validateEcosystemEvent(
+        {
+          v: 2,
+          id: 'azm_bad_ts1',
+          sourceApp: 'azm',
+          domain: 'body',
+          eventType: 'workout_logged',
+          title: 'x',
+          createdAt: 1765000000000,
+        },
+        nowMs
+      ).ok
+    ).toBe(false);
+
+    // 1 year old & +10 min future
+    expect(
+      validateEcosystemEvent(
+        {
+          v: 2,
+          id: 'azm_old_001',
+          sourceApp: 'azm',
+          domain: 'body',
+          eventType: 'workout_logged',
+          title: 'x',
+          createdAt: '2025-11-01T12:00:00Z',
+        },
+        nowMs
+      ).ok
+    ).toBe(false);
+
+    expect(
+      validateEcosystemEvent(
+        {
+          v: 2,
+          id: 'azm_fut_001',
+          sourceApp: 'azm',
+          domain: 'body',
+          eventType: 'workout_logged',
+          title: 'x',
+          createdAt: new Date(nowMs + 10 * 60 * 1000).toISOString(),
+        },
+        nowMs
+      ).ok
+    ).toBe(false);
+
+    // Also test encoded link rejection with malformed token
+    const badToken = encodeRawJson({ id: 'short', sourceApp: 'azm' });
+    expect(extractHandoffFromUrl(`https://mizan.run.app/ingest#${badToken}`, nowMs)?.ok).toBe(
+      false
+    );
+  });
+
+  it('safely handles malformed stored workout timestamps in sorting and muscle recovery', () => {
+    const malformed = [
+      {
+        id: 'bad_1',
+        split: 'push' as const,
+        muscles: ['chest' as const],
+        rating: 'full' as const,
+        source: 'manual' as const,
+        pointsAwarded: 70,
+        createdAt: null as unknown as string,
+      },
+      {
+        id: 'good_1',
+        split: 'push' as const,
+        muscles: ['chest' as const],
+        rating: 'full' as const,
+        source: 'manual' as const,
+        pointsAwarded: 70,
+        createdAt: '2026-12-06T10:00:00Z',
+      },
+    ];
+    expect(() => sortWorkoutsSafely(malformed)).not.toThrow();
+    const sorted = sortWorkoutsSafely(malformed);
+    expect(sorted[0].id).toBe('good_1');
+    expect(() =>
+      calculateMuscleRecovery(malformed, [], [], new Date('2026-12-06T12:00:00Z'))
+    ).not.toThrow();
+  });
+});
+

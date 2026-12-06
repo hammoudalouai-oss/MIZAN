@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 
 export type ExerciseMotionType =
   | 'push_horizontal'
@@ -29,6 +29,7 @@ export const Exercise3DAnimation: React.FC<Exercise3DAnimationProps> = ({
 }) => {
   const dim = size === 'lg' ? 'w-44 h-44' : 'w-14 h-14';
   const uid = React.useId().replace(/:/g, '');
+  const prefersReducedMotion = useReducedMotion();
 
   const renderAnimatedRig = () => {
     switch (motionType) {
@@ -51,8 +52,8 @@ export const Exercise3DAnimation: React.FC<Exercise3DAnimationProps> = ({
             <circle cx="24" cy={motionType === 'push_incline' ? 54 : 64} r="6.5" fill={`url(#bodyGrad-${uid})`} />
             {/* Animated Pressing Barbell + Arms */}
             <motion.g
-              animate={{ y: [0, -14, 0] }}
-              transition={{ duration: 2.1, repeat: Infinity, ease: 'easeInOut' }}
+              animate={prefersReducedMotion ? undefined : { y: [0, -14, 0] }}
+              transition={prefersReducedMotion ? undefined : { duration: 2.1, repeat: Infinity, ease: 'easeInOut' }}
             >
               <line x1="46" y1="62" x2="46" y2="42" stroke="#2DD4BF" strokeWidth="4.5" strokeLinecap="round" />
               <line x1="54" y1="62" x2="54" y2="42" stroke="#2DD4BF" strokeWidth="4.5" strokeLinecap="round" />
@@ -67,8 +68,8 @@ export const Exercise3DAnimation: React.FC<Exercise3DAnimationProps> = ({
         return (
           <g>
             <motion.g
-              animate={{ y: [0, 15, 0] }}
-              transition={{ duration: 2.3, repeat: Infinity, ease: 'easeInOut' }}
+              animate={prefersReducedMotion ? undefined : { y: [0, 15, 0] }}
+              transition={prefersReducedMotion ? undefined : { duration: 2.3, repeat: Infinity, ease: 'easeInOut' }}
             >
               {/* Head & Torso */}
               <circle cx="50" cy="24" r="6.5" fill={`url(#bodyGrad-${uid})`} />
@@ -80,14 +81,19 @@ export const Exercise3DAnimation: React.FC<Exercise3DAnimationProps> = ({
             </motion.g>
             {/* Knees flexing */}
             <motion.path
-              animate={{
-                d: [
-                  'M45 55 L42 70 L44 84 M55 55 L58 70 L56 84',
-                  'M45 68 L36 74 L44 84 M55 68 L64 74 L56 84',
-                  'M45 55 L42 70 L44 84 M55 55 L58 70 L56 84',
-                ],
-              }}
-              transition={{ duration: 2.3, repeat: Infinity, ease: 'easeInOut' }}
+              d="M45 55 L42 70 L44 84 M55 55 L58 70 L56 84"
+              animate={
+                prefersReducedMotion
+                  ? undefined
+                  : {
+                      d: [
+                        'M45 55 L42 70 L44 84 M55 55 L58 70 L56 84',
+                        'M45 68 L36 74 L44 84 M55 68 L64 74 L56 84',
+                        'M45 55 L42 70 L44 84 M55 55 L58 70 L56 84',
+                      ],
+                    }
+              }
+              transition={prefersReducedMotion ? undefined : { duration: 2.3, repeat: Infinity, ease: 'easeInOut' }}
               stroke="#2DD4BF"
               strokeWidth="5"
               strokeLinecap="round"
@@ -105,8 +111,8 @@ export const Exercise3DAnimation: React.FC<Exercise3DAnimationProps> = ({
             <line x1="54" y1="54" x2="54" y2="82" stroke={`url(#bodyGrad-${uid})`} strokeWidth="5" strokeLinecap="round" />
             {/* Hinged Torso + Barbell */}
             <motion.g
-              animate={{ rotate: [0, 32, 0] }}
-              transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
+              animate={prefersReducedMotion ? undefined : { rotate: [0, 32, 0] }}
+              transition={prefersReducedMotion ? undefined : { duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
               style={{ transformOrigin: '50px 54px' }}
             >
               <rect x="44" y="30" width="12" height="25" rx="5" fill="#2DD4BF" />
@@ -125,8 +131,8 @@ export const Exercise3DAnimation: React.FC<Exercise3DAnimationProps> = ({
             {/* Pull-up bar */}
             <rect x="20" y="16" width="60" height="4" rx="2" fill={`url(#goldGrad-${uid})`} />
             <motion.g
-              animate={{ y: [0, -14, 0] }}
-              transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+              animate={prefersReducedMotion ? undefined : { y: [0, -14, 0] }}
+              transition={prefersReducedMotion ? undefined : { duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
             >
               <line x1="36" y1="18" x2="42" y2="42" stroke="#2DD4BF" strokeWidth="4" strokeLinecap="round" />
               <line x1="64" y1="18" x2="58" y2="42" stroke="#2DD4BF" strokeWidth="4" strokeLinecap="round" />
@@ -146,8 +152,8 @@ export const Exercise3DAnimation: React.FC<Exercise3DAnimationProps> = ({
             <rect x="34" y="34" width="28" height="12" rx="5" transform="rotate(-24 48 40)" fill="#2DD4BF" />
             <circle cx="64" cy="30" r="6" fill={`url(#bodyGrad-${uid})`} />
             <motion.g
-              animate={{ y: [0, -11, 0] }}
-              transition={{ duration: 1.9, repeat: Infinity, ease: 'easeInOut' }}
+              animate={prefersReducedMotion ? undefined : { y: [0, -11, 0] }}
+              transition={prefersReducedMotion ? undefined : { duration: 1.9, repeat: Infinity, ease: 'easeInOut' }}
             >
               <line x1="56" y1="42" x2="56" y2="66" stroke="#CBD5E1" strokeWidth="4" strokeLinecap="round" />
               <rect x="36" y="65" width="40" height="3.5" rx="1.7" fill={`url(#goldGrad-${uid})`} />
@@ -165,8 +171,8 @@ export const Exercise3DAnimation: React.FC<Exercise3DAnimationProps> = ({
             <line x1="46" y1="60" x2="46" y2="82" stroke={`url(#bodyGrad-${uid})`} strokeWidth="4.5" strokeLinecap="round" />
             <line x1="54" y1="60" x2="54" y2="82" stroke={`url(#bodyGrad-${uid})`} strokeWidth="4.5" strokeLinecap="round" />
             <motion.g
-              animate={{ y: [0, -16, 0] }}
-              transition={{ duration: 2.0, repeat: Infinity, ease: 'easeInOut' }}
+              animate={prefersReducedMotion ? undefined : { y: [0, -16, 0] }}
+              transition={prefersReducedMotion ? undefined : { duration: 2.0, repeat: Infinity, ease: 'easeInOut' }}
             >
               <line x1="38" y1="42" x2="36" y2="28" stroke="#2DD4BF" strokeWidth="4" strokeLinecap="round" />
               <line x1="62" y1="42" x2="64" y2="28" stroke="#2DD4BF" strokeWidth="4" strokeLinecap="round" />
@@ -186,8 +192,12 @@ export const Exercise3DAnimation: React.FC<Exercise3DAnimationProps> = ({
             <line x1="46" y1="59" x2="46" y2="82" stroke={`url(#bodyGrad-${uid})`} strokeWidth="4.5" strokeLinecap="round" />
             <line x1="54" y1="59" x2="54" y2="82" stroke={`url(#bodyGrad-${uid})`} strokeWidth="4.5" strokeLinecap="round" />
             <motion.g
-              animate={{ rotate: motionType === 'curl' ? [0, -68, 0] : [-40, 20, -40] }}
-              transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
+              animate={
+                prefersReducedMotion
+                  ? undefined
+                  : { rotate: motionType === 'curl' ? [0, -68, 0] : [-40, 20, -40] }
+              }
+              transition={prefersReducedMotion ? undefined : { duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
               style={{ transformOrigin: '60px 44px' }}
             >
               <line x1="60" y1="44" x2="72" y2="56" stroke="#2DD4BF" strokeWidth="4.5" strokeLinecap="round" />
@@ -201,8 +211,8 @@ export const Exercise3DAnimation: React.FC<Exercise3DAnimationProps> = ({
         return (
           <g>
             <motion.g
-              animate={{ y: [0, -3, 0] }}
-              transition={{ duration: 2.6, repeat: Infinity, ease: 'easeInOut' }}
+              animate={prefersReducedMotion ? undefined : { y: [0, -3, 0] }}
+              transition={prefersReducedMotion ? undefined : { duration: 2.6, repeat: Infinity, ease: 'easeInOut' }}
             >
               <circle cx="24" cy="52" r="6" fill={`url(#bodyGrad-${uid})`} />
               <rect x="29" y="51" width="44" height="10" rx="5" fill="#2DD4BF" />

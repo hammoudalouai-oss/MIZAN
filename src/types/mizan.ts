@@ -637,6 +637,7 @@ export interface MizanState {
   weeklyDiagnosis: WeeklyDiagnosisReport | null;
   widgets: WidgetsConfig;
   radarDismissedIds?: string[];
+  ingestedEventIds?: string[];
   updatedAt: string;
 }
 

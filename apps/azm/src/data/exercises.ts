@@ -1,4 +1,11 @@
 import type { ExerciseMotionType } from '../components/Exercise3DAnimation';
+import {
+  formatLatinArabicDate,
+  isoToLocalDateKey,
+  kgToDisplay,
+  localDateKey,
+  type AzmUnit,
+} from '../core/workoutSession';
 
 export type MuscleGroupId = 'chest' | 'back' | 'shoulders' | 'arms' | 'legs' | 'core';
 
@@ -213,10 +220,7 @@ export function getLastExerciseSnapshot(
       return {
         weightKg: match.weightKg,
         reps: match.reps,
-        dateLabel: new Date(w.createdAt).toLocaleDateString('ar-DZ', {
-          month: 'short',
-          day: 'numeric',
-        }),
+        dateLabel: formatLatinArabicDate(w.createdAt),
       };
     }
   }
@@ -225,19 +229,24 @@ export function getLastExerciseSnapshot(
 
 export function suggestProgressiveTarget(
   lastWeightKg: number,
-  lastReps: number
+  lastReps: number,
+  unit: AzmUnit = 'kg'
 ): { weightKg: number; reps: number; label: string } {
   if (lastReps >= 12) {
+    const nextKg = lastWeightKg + 2.5;
+    const disp = kgToDisplay(nextKg, unit);
+    const inc = unit === 'lbs' ? '+5' : '+2.5';
     return {
-      weightKg: lastWeightKg + 2.5,
+      weightKg: nextKg,
       reps: 8,
-      label: `+2.5 كغ (${lastWeightKg + 2.5} × 8)`,
+      label: `${inc} ${unit} (${disp} × 8)`,
     };
   }
+  const disp = kgToDisplay(lastWeightKg, unit);
   return {
     weightKg: lastWeightKg,
     reps: lastReps + 1,
-    label: `+1 تكرار (${lastWeightKg} × ${lastReps + 1})`,
+    label: `+1 تكرار (${disp} ${unit} × ${lastReps + 1})`,
   };
 }
 
@@ -249,7 +258,7 @@ function sanitizeCsvCell(val: string): string {
 export function buildAzmCsvExport(history: AzmWorkoutRecord[]): string {
   const rows = ['Date,Workout Name,Exercise Name,Sets,Reps,Weight (kg)'];
   for (const w of history) {
-    const date = w.createdAt.slice(0, 10);
+    const date = isoToLocalDateKey(w.createdAt);
     for (const ex of w.exercises) {
       const safeName = sanitizeCsvCell(ex.name);
       rows.push(`${date},"AZM Session","${safeName}",${ex.sets},${ex.reps},${ex.weightKg}`);
@@ -270,6 +279,9 @@ export interface AzmAnalyticsSummary {
   totalWorkouts: number;
   totalVolumeKg: number;
   muscleSessionCounts: Record<MuscleGroupId, number>;
+  muscleSetsCounts: Record<MuscleGroupId, number>;
+  muscleVolumeKg: Record<MuscleGroupId, number>;
+  muscleRecoveryPercents: Record<MuscleGroupId, number>;
   personalRecords: Array<{
     exerciseName: string;
     bestWeightKg: number;
@@ -277,7 +289,19 @@ export interface AzmAnalyticsSummary {
   }>;
 }
 
-export function computeAzmAnalytics(history: AzmWorkoutRecord[]): AzmAnalyticsSummary {
+const RECOVERY_HOURS_BY_MUSCLE: Record<MuscleGroupId, number> = {
+  chest: 64,
+  back: 68,
+  legs: 72,
+  shoulders: 52,
+  arms: 48,
+  core: 48,
+};
+
+export function computeAzmAnalytics(
+  history: AzmWorkoutRecord[],
+  nowMs: number = Date.now()
+): AzmAnalyticsSummary {
   const muscleSessionCounts: Record<MuscleGroupId, number> = {
     chest: 0,
     back: 0,
@@ -286,17 +310,43 @@ export function computeAzmAnalytics(history: AzmWorkoutRecord[]): AzmAnalyticsSu
     legs: 0,
     core: 0,
   };
+  const muscleSetsCounts: Record<MuscleGroupId, number> = {
+    chest: 0,
+    back: 0,
+    shoulders: 0,
+    arms: 0,
+    legs: 0,
+    core: 0,
+  };
+  const muscleVolumeKg: Record<MuscleGroupId, number> = {
+    chest: 0,
+    back: 0,
+    shoulders: 0,
+    arms: 0,
+    legs: 0,
+    core: 0,
+  };
+  const lastTrainedMs: Partial<Record<MuscleGroupId, number>> = {};
+
   const prMap = new Map<string, { bestWeightKg: number; best1RM: number }>();
   let totalVolumeKg = 0;
 
   for (const w of history) {
     totalVolumeKg += w.totalVolumeKg || 0;
+    const wMs = Date.parse(w.createdAt);
     for (const m of w.muscles) {
       if (m in muscleSessionCounts) {
         muscleSessionCounts[m] += 1;
+        if (Number.isFinite(wMs)) {
+          lastTrainedMs[m] = Math.max(lastTrainedMs[m] ?? 0, wMs);
+        }
       }
     }
     for (const ex of w.exercises) {
+      const inferred = inferMuscle(ex.name);
+      muscleSetsCounts[inferred] += Math.max(0, ex.sets || 0);
+      muscleVolumeKg[inferred] += Math.round((ex.sets || 0) * (ex.reps || 0) * (ex.weightKg || 0));
+
       const oneRm = estimateOneRepMax(ex.weightKg, ex.reps);
       const existing = prMap.get(ex.name);
       if (!existing) {
@@ -310,6 +360,27 @@ export function computeAzmAnalytics(history: AzmWorkoutRecord[]): AzmAnalyticsSu
     }
   }
 
+  const muscleRecoveryPercents: Record<MuscleGroupId, number> = {
+    chest: 100,
+    back: 100,
+    shoulders: 100,
+    arms: 100,
+    legs: 100,
+    core: 100,
+  };
+  (Object.keys(muscleRecoveryPercents) as MuscleGroupId[]).forEach((m) => {
+    const last = lastTrainedMs[m];
+    if (!last) {
+      muscleRecoveryPercents[m] = 100;
+      return;
+    }
+    const elapsedHrs = Math.max(0, (nowMs - last) / 3600_000);
+    muscleRecoveryPercents[m] = Math.min(
+      100,
+      Math.round((elapsedHrs / RECOVERY_HOURS_BY_MUSCLE[m]) * 100)
+    );
+  });
+
   const personalRecords = Array.from(prMap.entries())
     .map(([exerciseName, stats]) => ({ exerciseName, ...stats }))
     .sort((a, b) => b.best1RM - a.best1RM)
@@ -319,6 +390,9 @@ export function computeAzmAnalytics(history: AzmWorkoutRecord[]): AzmAnalyticsSu
     totalWorkouts: history.length,
     totalVolumeKg: Math.round(totalVolumeKg),
     muscleSessionCounts,
+    muscleSetsCounts,
+    muscleVolumeKg,
+    muscleRecoveryPercents,
     personalRecords,
   };
 }
@@ -352,9 +426,11 @@ export function parseAzmCsvImport(csvText: string): AzmWorkoutRecord[] {
     Map<string, { sets: number; repsSum: number; maxWeight: number }>
   >();
 
+  const fallbackDate = localDateKey();
+
   for (let i = 1; i < lines.length; i += 1) {
     const cols = lines[i].split(',').map((c) => c.replace(/^"|"$/g, '').trim());
-    const dateStr = (dateIdx >= 0 ? cols[dateIdx] : '')?.slice(0, 10) || new Date().toISOString().slice(0, 10);
+    const dateStr = (dateIdx >= 0 ? cols[dateIdx] : '')?.slice(0, 10) || fallbackDate;
     const exName = cols[exIdx];
     if (!exName) continue;
     const w = weightIdx >= 0 ? Math.max(0, Number(cols[weightIdx]) || 0) : 0;
@@ -388,9 +464,14 @@ export function parseAzmCsvImport(csvText: string): AzmWorkoutRecord[] {
       totalVol += stats.sets * avgReps * stats.maxWeight;
     });
 
+    const parsedDate = new Date(`${dateStr}T12:00:00`);
+    const createdAt = Number.isNaN(parsedDate.getTime())
+      ? new Date().toISOString()
+      : parsedDate.toISOString();
+
     out.push({
       id: `azm_csv_${dateStr}_${Math.random().toString(36).slice(2, 6)}`,
-      createdAt: new Date(dateStr).toISOString(),
+      createdAt,
       muscles: Array.from(muscles),
       exercises,
       totalVolumeKg: Math.round(totalVol),

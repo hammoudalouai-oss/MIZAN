@@ -23,6 +23,7 @@ import {
   RotateCcw,
   Shirt,
   Sliders,
+  Smartphone,
   Sparkles,
   SunMoon,
   Upload,
@@ -36,10 +37,16 @@ import { SEASON_PROFILES, applySeasonCalibration } from '../../engine/seasonEngi
 import {
   getApiBaseUrl,
   getGeminiApiKey,
+  isLocalApkRuntime,
   resolveApiUrl,
   setApiBaseUrl,
   setGeminiApiKey,
 } from '../../services/apiClient';
+import {
+  subscribePwaInstall,
+  triggerPwaInstallPrompt,
+  type PwaInstallSnapshot,
+} from '../../services/pwaInstallService';
 import { hapticsService } from '../../services/hapticsService';
 import {
   getRetentionPreferences,
@@ -161,6 +168,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [retentionOptIn, setRetentionOptInState] = useState(
     () => getRetentionPreferences().optIn
   );
+  const [pwaSnap, setPwaSnap] = useState<PwaInstallSnapshot>({
+    canPrompt: false,
+    isStandalone: false,
+    platform: 'desktop',
+  });
+  const [installNotice, setInstallNotice] = useState<string | null>(null);
+  const localApkMode = isLocalApkRuntime();
+
+  React.useEffect(() => {
+    return subscribePwaInstall(setPwaSnap);
+  }, []);
   const churnPrediction = loadLocalChurnPrediction();
 
   const currentMode: UserMode = state.profile?.mode ?? 'balanced';
@@ -263,7 +281,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        {!authUid ? (
+        {localApkMode ? (
+          <div className="rounded-2xl bg-[#0B0F14]/80 border border-white/[0.08] p-3.5 space-y-1.5">
+            <p className="text-xs font-semibold text-[#E5B869]">
+              وضع APK المحلي (تخزين على الجهاز فقط)
+            </p>
+            <p className="text-[11px] leading-relaxed text-[#94A3B8]">
+              نسخة APK المحلية تعمل بدون إنترنت، ولا تدعم تسجيل الدخول عبر Google أو المزامنة السحابية. يمكنك حفظ واستعادة بياناتك في أي وقت عبر تصدير/استعادة JSON في تبويب «البيانات والنظام»، أو استخدام نسخة الويب (PWA) للمزامنة السحابية.
+            </p>
+          </div>
+        ) : !authUid ? (
           <button
             type="button"
             disabled={authLoading}
@@ -427,23 +454,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </p>
         )}
 
-        <div className="pt-3 border-t border-white/[0.06] space-y-2">
+        <div className="pt-3 border-t border-white/[0.06] space-y-2.5">
           <div>
             <h4 className="text-xs font-semibold text-[#F8FAFC]">
-              مفتاح Gemini الشخصي (يعمل مباشرة على الهاتف)
+              مفتاح Gemini الشخصي (BYOK — اختياري)
             </h4>
-            <p className="text-[11px] text-[#94A3B8] mt-0.5">
-              اختياري: أضف مفتاح Gemini API لتشغيل الذكاء الاصطناعي مباشرة دون خادم خارجي.
+            <p className="text-[11px] text-[#94A3B8] mt-0.5 leading-relaxed">
+              يُحفظ المفتاح في <span className="font-mono text-[#CBD5E1]">localStorage</span> على جهازك فقط، ويُرسل في ترويسة <span className="font-mono text-[#CBD5E1]">x-goog-api-key</span> إلى Google Gemini عند استخدام المساعد. لا نشاركه مع أي خادم آخر.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               type="password"
               dir="ltr"
               placeholder="AIza..."
               value={geminiKeyDraft}
               onChange={(e) => setGeminiKeyDraft(e.target.value)}
-              className="flex-1 h-10 rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs font-mono text-[#E2E8F0] placeholder:text-[#8191A6] outline-none focus:border-[#2DD4BF]/60"
+              className="flex-1 min-w-[160px] h-11 rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs font-mono text-[#E2E8F0] placeholder:text-[#8191A6] outline-none focus:border-[#2DD4BF]/60"
             />
             <button
               type="button"
@@ -452,13 +479,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 const saved = setGeminiApiKey(geminiKeyDraft);
                 setGeminiKeyDraft(saved);
                 setApiCheckStatus(
-                  saved ? 'تم حفظ مفتاح Gemini الشخصي بنجاح.' : 'تم مسح مفتاح Gemini الشخصي.'
+                  saved ? 'تم حفظ مفتاح Gemini الشخصي محلياً بنجاح.' : 'تمت إزالة مفتاح Gemini الشخصي.'
                 );
               }}
-              className="min-h-[40px] px-3.5 rounded-xl bg-[#E5B869] text-[#0B0F14] text-xs font-semibold active:scale-95 transition-all shrink-0"
+              className="min-h-[44px] px-3.5 rounded-xl bg-[#E5B869] text-[#0B0F14] text-xs font-semibold active:scale-95 transition-all shrink-0"
             >
               حفظ المفتاح
             </button>
+            {geminiKeyDraft.trim() && (
+              <button
+                type="button"
+                onClick={() => {
+                  hapticsService.selection();
+                  setGeminiApiKey('');
+                  setGeminiKeyDraft('');
+                  setApiCheckStatus('تمت إزالة مفتاح Gemini الشخصي من جهازك.');
+                }}
+                className="min-h-[44px] px-3 rounded-xl bg-white/[0.05] border border-white/[0.08] text-xs font-medium text-[#CBD5E1] active:scale-95 transition-all shrink-0"
+              >
+                إزالة المفتاح
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -757,6 +798,58 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {settingsTab === 'system' && (
       <div className="space-y-4">
+      {!localApkMode && (
+      <section className="mizan-card rounded-3xl p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#2DD4BF]/12 border border-[#2DD4BF]/25 text-[#2DD4BF]">
+              <Smartphone className="h-4.5 w-4.5" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-[#F8FAFC]">تثبيت التطبيق على جهازك</h2>
+              <p className="text-[11px] text-[#94A3B8]">
+                {pwaSnap.isStandalone
+                  ? 'التطبيق مثبت ويعمل بوضع الشاشة الكاملة دون متصفح'
+                  : 'ثبّت مِيزَان كتطبيق مستقل سريع مع عمل كامل دون إنترنت'}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {!pwaSnap.isStandalone && (
+          pwaSnap.canPrompt ? (
+            <button
+              type="button"
+              onClick={async () => {
+                hapticsService.medium();
+                const outcome = await triggerPwaInstallPrompt();
+                setInstallNotice(
+                  outcome === 'accepted'
+                    ? 'تم بدء تثبيت مِيزَان على جهازك.'
+                    : 'يمكنك تثبيت التطبيق لاحقاً من هنا أو من قائمة المتصفح.'
+                );
+              }}
+              className="w-full min-h-[46px] rounded-2xl bg-[#2DD4BF] text-[#0B0F14] text-xs font-semibold flex items-center justify-center gap-2 active:scale-[0.985] transition-all"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              <span>تثبيت تطبيق مِيزَان</span>
+            </button>
+          ) : (
+            <div className="rounded-2xl bg-[#0B0F14]/75 border border-white/[0.06] p-3 text-[11px] leading-relaxed text-[#CBD5E1]">
+              {pwaSnap.platform === 'ios'
+                ? 'على iPhone / iPad: اضغط زر المشاركة (Share) في Safari ثم اختر «إضافة إلى الشاشة الرئيسية».'
+                : 'من قائمة المتصفح (⋮): اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية» للعمل كتطبيق مستقل.'}
+            </div>
+          )
+        )}
+
+        {installNotice && (
+          <p className="text-[11px] text-[#2DD4BF] bg-[#2DD4BF]/10 border border-[#2DD4BF]/25 rounded-xl px-3 py-2">
+            {installNotice}
+          </p>
+        )}
+      </section>
+      )}
       <section className="mizan-card rounded-3xl p-5 space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">

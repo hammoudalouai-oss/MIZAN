@@ -36,7 +36,7 @@ async function callDirectGemini(params: {
 
   let lastErrorMsg = 'تعذر الاتصال بـ Gemini مباشرة.';
   for (const modelId of DIRECT_GEMINI_MODELS) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent`;
     const body: Record<string, unknown> = {
       systemInstruction: { parts: [{ text: params.systemInstruction }] },
       contents: params.contents,
@@ -46,7 +46,10 @@ async function callDirectGemini(params: {
     }
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
       body: JSON.stringify(body),
     });
     const data = (await res.json()) as {
@@ -76,9 +79,11 @@ async function callDirectGemini(params: {
 
   // Last-resort auto-discovery: query available generateContent models for this API key
   try {
-    const listRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
-    );
+    const listRes = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      headers: {
+        'x-goog-api-key': apiKey,
+      },
+    });
     if (listRes.ok) {
       const listData = (await listRes.json()) as {
         models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
@@ -93,10 +98,13 @@ async function callDirectGemini(params: {
       const discoveredId = candidate?.name?.replace(/^models\//, '');
       if (discoveredId) {
         const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${discoveredId}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${discoveredId}:generateContent`,
           {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: params.systemInstruction }] },
               contents: params.contents,

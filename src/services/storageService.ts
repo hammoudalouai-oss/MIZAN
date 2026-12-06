@@ -117,7 +117,16 @@ function normalizeMizanState(raw: MizanState): MizanState {
       ? {
           ...defaultBody,
           ...raw.body,
-          workouts: raw.body.workouts || [],
+          workouts: Array.isArray(raw.body.workouts)
+            ? raw.body.workouts.filter(
+                (w) =>
+                  Boolean(w) &&
+                  typeof w.id === 'string' &&
+                  typeof w.createdAt === 'string' &&
+                  Number.isFinite(Date.parse(w.createdAt)) &&
+                  Array.isArray(w.muscles)
+              )
+            : [],
           sleepLogs: raw.body.sleepLogs || [],
           hydrationLogs: raw.body.hydrationLogs || [],
           unlockedGearIds: raw.body.unlockedGearIds || [],
@@ -193,6 +202,9 @@ function normalizeMizanState(raw: MizanState): MizanState {
       return { enabledIds, pinnedIds };
     })(),
     radarDismissedIds: raw.radarDismissedIds || [],
+    ingestedEventIds: Array.isArray(raw.ingestedEventIds)
+      ? raw.ingestedEventIds.filter((id): id is string => typeof id === 'string').slice(-200)
+      : [],
   };
 }
 

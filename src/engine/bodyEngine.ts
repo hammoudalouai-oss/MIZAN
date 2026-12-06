@@ -110,11 +110,16 @@ export function calculateMuscleRecovery(
   for (const muscle of allMuscles) {
     // Active rest does not induce muscle fatigue
     const relevantWorkouts = workouts
-      .filter((w) => w.rating !== 'active_rest' && w.muscles.includes(muscle))
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
+      .filter(
+        (w) =>
+          w &&
+          w.rating !== 'active_rest' &&
+          Array.isArray(w.muscles) &&
+          w.muscles.includes(muscle) &&
+          typeof w.createdAt === 'string' &&
+          Number.isFinite(Date.parse(w.createdAt))
+      )
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
     const latest = relevantWorkouts[0];
     if (!latest) {
@@ -130,10 +135,10 @@ export function calculateMuscleRecovery(
       continue;
     }
 
-    const elapsedHours = Math.max(
-      0,
-      (nowMs - new Date(latest.createdAt).getTime()) / 3600_000
-    );
+    const latestMs = Date.parse(latest.createdAt);
+    const elapsedHours = Number.isFinite(latestMs)
+      ? Math.max(0, (nowMs - latestMs) / 3600_000)
+      : 0;
     const effectiveHours = elapsedHours * speedMultiplier;
     const baseHours = BASE_RECOVERY_HOURS[muscle];
     const pct = Math.min(100, Math.round((effectiveHours / baseHours) * 100));

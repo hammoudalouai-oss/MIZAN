@@ -23,6 +23,7 @@ import { ClarityMirror } from '../../components/ClarityMirror';
 import { buildInitialStateFromOnboarding } from '../../engine/onboardingClassifier';
 import { ENDOWED_START_CLARITY, ENDOWED_START_POINTS } from '../../engine/pointsEngine';
 import { CITY_PRESETS } from '../../engine/prayerEngine';
+import { isLocalApkRuntime } from '../../services/apiClient';
 import { hapticsService } from '../../services/hapticsService';
 import type {
   DailyMinutesBudget,
@@ -92,9 +93,11 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   onGoogleQuickSignIn,
 }) => {
   const [step, setStep] = useState<OnboardingStep>(1);
+  const [surveyMode, setSurveyMode] = useState<'quick' | 'detailed'>('quick');
   const [direction, setDirection] = useState<1 | -1>(1);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [googleFeedback, setGoogleFeedback] = useState<string | null>(null);
+  const localApkMode = isLocalApkRuntime();
 
   // Form State
   const [name, setName] = useState('');
@@ -159,15 +162,88 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     [energyPeak]
   );
 
+  const activeSteps: OnboardingStep[] =
+    surveyMode === 'quick' ? [1, 2, 9] : [1, 2, 3, 4, 5, 6, 7, 8, 9];
+  const currentStepIdx = Math.max(0, activeSteps.indexOf(step));
+
+  const livePreviewAnchors = useMemo(() => {
+    const preview = buildInitialStateFromOnboarding({
+      name: name.trim() || 'صديقي',
+      primaryDrives: primaryDrives.length > 0 ? primaryDrives : ['spirit_calm', 'study_focus'],
+      prayerBaseline,
+      struggleIntensity: hasQuietStruggle ? struggleIntensity : 0,
+      sleepQuality,
+      cityLocation,
+      seasonId,
+      energyPeak,
+      dailyMinutesBudget,
+      preferredCurrency,
+      quranTrackMode,
+      dailyRole,
+      weeklyFocusGoal: weeklyFocusGoal.trim() || undefined,
+      quranDailyPages,
+      typicalSleepHours,
+      fitnessLevel,
+      bodyGoalFocus,
+      mainDistraction,
+      preferredFocusMinutes,
+      spendingStyle,
+      starterHabits,
+      enableWardrobe,
+      enableGarage,
+      firstWishlistItem: {
+        name: wishlistName.trim() || 'هدفي الأول',
+        price: Math.max(10, Number(wishlistPrice) || 150),
+        currency: preferredCurrency,
+      },
+    });
+    return preview.anchors;
+  }, [
+    name,
+    primaryDrives,
+    prayerBaseline,
+    hasQuietStruggle,
+    struggleIntensity,
+    sleepQuality,
+    cityLocation,
+    seasonId,
+    energyPeak,
+    dailyMinutesBudget,
+    preferredCurrency,
+    quranTrackMode,
+    dailyRole,
+    weeklyFocusGoal,
+    quranDailyPages,
+    typicalSleepHours,
+    fitnessLevel,
+    bodyGoalFocus,
+    mainDistraction,
+    preferredFocusMinutes,
+    spendingStyle,
+    starterHabits,
+    enableWardrobe,
+    enableGarage,
+    wishlistName,
+    wishlistPrice,
+  ]);
+
   const goNext = () => {
     hapticsService.selection();
     setDirection(1);
+    if (surveyMode === 'quick' && step === 2) {
+      startCalibration();
+      return;
+    }
     setStep((prev) => (prev < 9 ? ((prev + 1) as OnboardingStep) : prev));
   };
 
   const goBack = () => {
     hapticsService.selection();
     setDirection(-1);
+    if (surveyMode === 'quick' && step === 9) {
+      setStep(2);
+      return;
+    }
     setStep((prev) => (prev > 1 ? ((prev - 1) as OnboardingStep) : prev));
   };
 
@@ -328,21 +404,21 @@ function scalePresetPrice(baseSar: number, currency: string): number {
               type="button"
               onClick={goBack}
               aria-label="الخطوة السابقة"
-              className="flex h-10 w-10 -mr-1 items-center justify-center rounded-xl text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.04] active:scale-95 transition-all"
+              className="flex h-11 w-11 -ms-1 items-center justify-center rounded-xl text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.04] active:scale-95 transition-all"
             >
               <ChevronRight className="h-5 w-5" />
             </button>
           ) : (
-            <div className="h-10 w-12" aria-hidden="true" />
+            <div className="h-11 w-12" aria-hidden="true" />
           )}
 
           <div className="flex-1 flex items-center justify-center gap-1 max-w-[220px]">
-            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((index) => {
-              const isActive = index === step;
-              const isCompleted = index < step;
+            {activeSteps.map((sId, idx) => {
+              const isActive = sId === step;
+              const isCompleted = idx < currentStepIdx;
               return (
                 <div
-                  key={index}
+                  key={sId}
                   className={`h-1 rounded-full transition-all duration-300 ${
                     isActive
                       ? 'flex-[1.8] bg-[#E5B869]'
@@ -355,8 +431,8 @@ function scalePresetPrice(baseSar: number, currency: string): number {
             })}
           </div>
 
-          <span className="text-xs font-medium text-[#8191A6] tabular-nums w-12 text-left">
-            {step}/9
+          <span className="text-xs font-medium text-[#8191A6] tabular-nums w-12 text-end">
+            {currentStepIdx + 1}/{activeSteps.length}
           </span>
         </div>
 
@@ -388,17 +464,45 @@ function scalePresetPrice(baseSar: number, currency: string): number {
                 </p>
               </div>
 
+              <div className="w-full liquid-glass-pill p-1 rounded-2xl grid grid-cols-2 gap-1">
+                {(
+                  [
+                    { id: 'quick', label: 'سريع (3 خطوات)' },
+                    { id: 'detailed', label: 'مفصّل (9 خطوات)' },
+                  ] as const
+                ).map((modeOpt) => {
+                  const active = surveyMode === modeOpt.id;
+                  return (
+                    <button
+                      key={modeOpt.id}
+                      type="button"
+                      onClick={() => {
+                        hapticsService.selection();
+                        setSurveyMode(modeOpt.id);
+                      }}
+                      className={`min-h-[44px] rounded-xl text-xs font-semibold transition-all ${
+                        active
+                          ? 'liquid-glass-active text-[#E5B869]'
+                          : 'text-[#94A3B8] hover:text-[#CBD5E1]'
+                      }`}
+                    >
+                      {modeOpt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (canContinueStep1) goNext();
                 }}
-                className="w-full space-y-4 text-right"
+                className="w-full space-y-4 text-start"
               >
                 <div className="space-y-1.5">
                   <label
                     htmlFor="mizan-first-name"
-                    className="block text-xs font-medium text-[#94A3B8] pr-1"
+                    className="block text-xs font-medium text-[#94A3B8] pe-1"
                   >
                     بماذا نناديك؟
                   </label>
@@ -425,9 +529,9 @@ function scalePresetPrice(baseSar: number, currency: string): number {
                     <button
                       type="button"
                       onClick={handleUseGps}
-                      className="inline-flex items-center gap-1 rounded-xl bg-[#2DD4BF]/12 border border-[#2DD4BF]/30 px-2.5 py-1 text-[11px] font-medium text-[#2DD4BF] active:scale-95 transition-all"
+                      className="min-h-[44px] inline-flex items-center gap-1 rounded-xl bg-[#2DD4BF]/12 border border-[#2DD4BF]/30 px-3 text-[11px] font-medium text-[#2DD4BF] active:scale-95 transition-all"
                     >
-                      <LocateFixed className="h-3 w-3" aria-hidden="true" />
+                      <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>تحديد GPS</span>
                     </button>
                   </div>
@@ -450,7 +554,7 @@ function scalePresetPrice(baseSar: number, currency: string): number {
                               method: city.method,
                             });
                           }}
-                          className={`rounded-xl px-2.5 py-1.5 text-[11px] font-medium transition-all ${
+                          className={`min-h-[44px] rounded-xl px-3 py-1.5 text-[11px] font-medium transition-all ${
                             active
                               ? 'bg-[#2DD4BF]/18 border border-[#2DD4BF]/50 text-[#F8FAFC]'
                               : 'bg-white/[0.03] border border-white/[0.06] text-[#94A3B8] hover:text-[#CBD5E1]'
@@ -496,7 +600,11 @@ function scalePresetPrice(baseSar: number, currency: string): number {
                 </div>
               </form>
 
-              {onGoogleQuickSignIn && (
+              {localApkMode ? (
+                <p className="w-full rounded-2xl bg-[#131A22] border border-white/[0.07] px-4 py-3 text-[11px] text-[#94A3B8] text-center">
+                  نسخة APK المحلية: بياناتك محفوظة على جهازك بالكامل بدون تسجيل دخول أو مزامنة سحابية.
+                </p>
+              ) : onGoogleQuickSignIn && (
                 <div className="w-full space-y-2">
                   <button
                     type="button"
@@ -684,8 +792,30 @@ function scalePresetPrice(baseSar: number, currency: string): number {
                   value={weeklyFocusGoal}
                   onChange={(e) => setWeeklyFocusGoal(e.target.value)}
                   placeholder="أو اكتب هدفك الأسبوعي بكلماتك..."
-                  className="w-full h-10 rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6] outline-none focus:border-[#2DD4BF]/50"
+                  className="w-full h-11 rounded-xl bg-[#0B0F14] border border-white/[0.08] px-3 text-xs text-[#F8FAFC] placeholder:text-[#8191A6] outline-none focus:border-[#2DD4BF]/50"
                 />
+              </div>
+
+              {/* Live Anchor Preview */}
+              <div className="liquid-glass rounded-3xl p-4 space-y-2 border border-[#2DD4BF]/25">
+                <p className="text-xs font-semibold text-[#2DD4BF]">
+                  معاينة فورية لمرتكزات يومك (3 مرتكزات):
+                </p>
+                <div className="space-y-1.5">
+                  {livePreviewAnchors.map((anchor, idx) => (
+                    <div
+                      key={anchor.id}
+                      className="rounded-xl bg-[#0B0F14]/70 border border-white/[0.05] px-3 py-2 flex items-center justify-between gap-2"
+                    >
+                      <span className="text-[11px] text-[#F1F5F9] truncate">
+                        {idx + 1}. {anchor.title}
+                      </span>
+                      <span className="text-[10px] font-medium text-[#E5B869] shrink-0 tabular-nums">
+                        {anchor.estimatedMinutes}د
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
             </motion.section>
           )}
@@ -1351,9 +1481,9 @@ function scalePresetPrice(baseSar: number, currency: string): number {
                       placeholder="150"
                       value={wishlistPrice}
                       onChange={(e) => setWishlistPrice(e.target.value)}
-                      className="w-full h-13 rounded-2xl bg-[#131A22] border border-white/[0.08] pr-4 pl-16 text-base text-[#F8FAFC] tabular-nums placeholder:text-[#8191A6] outline-none focus:border-[#E5B869]/65 focus:ring-2 focus:ring-[#E5B869]/15 transition-all"
+                      className="w-full h-13 rounded-2xl bg-[#131A22] border border-white/[0.08] ps-4 pe-16 text-base text-[#F8FAFC] tabular-nums placeholder:text-[#8191A6] outline-none focus:border-[#E5B869]/65 focus:ring-2 focus:ring-[#E5B869]/15 transition-all"
                     />
-                    <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-xs font-medium text-[#8191A6]">
+                    <span className="pointer-events-none absolute end-4 top-1/2 -translate-y-1/2 text-xs font-medium text-[#8191A6]">
                       {preferredCurrency}
                     </span>
                   </div>

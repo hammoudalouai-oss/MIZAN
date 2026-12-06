@@ -38,36 +38,56 @@ declare global {
 
 let filamentReadyPromise: Promise<FilamentModule> | null = null;
 
+function supportsWebGL2(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const testCanvas = document.createElement('canvas');
+    const gl = testCanvas.getContext('webgl2');
+    return Boolean(gl);
+  } catch {
+    return false;
+  }
+}
+
+function loadScript(src: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing && window.Filament) {
+      resolve();
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = src;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error(`Failed to load ${src}`));
+    document.head.appendChild(script);
+  });
+}
+
 function ensureFilamentLoaded(): Promise<FilamentModule> {
   if (filamentReadyPromise) return filamentReadyPromise;
 
-  filamentReadyPromise = new Promise((resolve, reject) => {
-    const startInit = () => {
-      const f = window.Filament;
-      if (!f) {
-        reject(new Error('Filament module not found'));
-        return;
+  filamentReadyPromise = (async () => {
+    if (!window.Filament) {
+      try {
+        await loadScript('/filament/filament.js');
+      } catch {
+        await loadScript('./filament/filament.js');
       }
-      if (f.isReady) {
-        resolve(f);
-        return;
-      }
-      f.init([], () => {
-        resolve(f);
-      });
-    };
-
-    if (window.Filament) {
-      startInit();
-      return;
     }
-
-    const script = document.createElement('script');
-    script.src = '/filament/filament.js';
-    script.async = true;
-    script.onload = startInit;
-    script.onerror = () => reject(new Error('Failed to load /filament/filament.js'));
-    document.head.appendChild(script);
+    const f = window.Filament;
+    if (!f) {
+      throw new Error('Filament module not found');
+    }
+    if (f.isReady) return f;
+    await new Promise<void>((resolve) => {
+      f.init([], () => resolve());
+    });
+    return f;
+  })().catch((err) => {
+    filamentReadyPromise = null;
+    throw err;
   });
 
   return filamentReadyPromise;
@@ -95,6 +115,8 @@ export interface FilamentAnatomy3DProps {
   selectedMuscle?: MuscleGroupId | null;
   showBarbell?: boolean;
   heightClass?: string;
+  force2D?: boolean;
+  render2DFallback?: (side: 'front' | 'back') => React.ReactNode;
 }
 
 const MUSCLE_AR: Record<MuscleGroupId, string> = {
@@ -115,13 +137,29 @@ export const FilamentAnatomy3D: React.FC<FilamentAnatomy3DProps> = ({
   selectedMuscle,
   showBarbell = false,
   heightClass = 'h-64',
+  force2D = false,
+  render2DFallback,
 }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [speed, setSpeed] = useState<1 | 0.5>(1);
-  const [paused, setPaused] = useState(false);
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-  const playbackRef = useRef({ speed: 1, paused: false });
+  const [viewMode, setViewMode] = useState<'3d' | '2d'>(() =>
+    force2D || !supportsWebGL2() ? '2d' : '3d'
+  );
+  const [svgView, setSvgView] = useState<'front' | 'back'>(() =>
+    selectedMuscle === 'back' ? 'back' : 'front'
+  );
+  const [status, setStatus] = useState<'loading' | 'ready' | 'fallback'>(() =>
+    force2D || !supportsWebGL2() ? 'fallback' : 'loading'
+  );
+  const [contextEpoch, setContextEpoch] = useState(0);
+  const [speed, setSpeed] = useState<1 | 0.5>(1);
+  const [paused, setPaused] = useState<boolean>(prefersReducedMotion);
+
+  const playbackRef = useRef({ speed: 1, paused: prefersReducedMotion });
   playbackRef.current.speed = speed;
   playbackRef.current.paused = paused;
 
@@ -135,13 +173,22 @@ export const FilamentAnatomy3D: React.FC<FilamentAnatomy3DProps> = ({
     lastY: 0,
   });
 
+  useEffect(() => {
+    if (force2D) {
+      setViewMode('2d');
+      setStatus('fallback');
+    }
+  }, [force2D]);
+
   // Smoothly turn to face the selected muscle in recovery mode
   useEffect(() => {
     if (mode !== 'recovery') return;
     if (selectedMuscle === 'back') {
       orbitRef.current.targetYaw = Math.PI;
+      setSvgView('back');
     } else if (selectedMuscle === 'chest' || selectedMuscle === 'core') {
       orbitRef.current.targetYaw = 0.12;
+      setSvgView('front');
     }
   }, [mode, selectedMuscle]);
 
@@ -153,9 +200,22 @@ export const FilamentAnatomy3D: React.FC<FilamentAnatomy3DProps> = ({
     recoveryPercents,
     selectedMuscle,
     showBarbell,
+    viewMode,
+    contextEpoch,
   });
 
   useEffect(() => {
+    if (viewMode === '2d') {
+      setStatus('fallback');
+      return;
+    }
+
+    if (!supportsWebGL2()) {
+      setViewMode('2d');
+      setStatus('fallback');
+      return;
+    }
+
     let cancelled = false;
     let rafId = 0;
     let engine: any = null;
@@ -164,19 +224,53 @@ export const FilamentAnatomy3D: React.FC<FilamentAnatomy3DProps> = ({
     let scene: any = null;
     let view: any = null;
     let asset: any = null;
+    let camera: any = null;
+    let resizeObserver: ResizeObserver | null = null;
 
     const canvas = canvasRef.current;
     if (!canvas) return;
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      setViewMode('2d');
+      setStatus('fallback');
+    };
+
+    const onContextRestored = () => {
+      setContextEpoch((v) => v + 1);
+    };
+
+    canvas.addEventListener('webglcontextlost', onContextLost);
+    canvas.addEventListener('webglcontextrestored', onContextRestored);
 
     ensureFilamentLoaded()
       .then((Filament) => {
         if (cancelled || !canvasRef.current) return;
 
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const w = Math.max(240, Math.round(canvas.clientWidth * dpr));
-        const h = Math.max(200, Math.round(canvas.clientHeight * dpr));
-        canvas.width = w;
-        canvas.height = h;
+        const updateCanvasSize = () => {
+          const el = canvasRef.current;
+          if (!el) return { w: 300, h: 240 };
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const w = Math.max(240, Math.round(el.clientWidth * dpr));
+          const h = Math.max(200, Math.round(el.clientHeight * dpr));
+          if (el.width !== w || el.height !== h) {
+            el.width = w;
+            el.height = h;
+          }
+          if (view && camera) {
+            view.setViewport([0, 0, w, h]);
+            const aspect = w / h;
+            const fov = aspect < 1 ? Filament.Camera$Fov.HORIZONTAL : Filament.Camera$Fov.VERTICAL;
+            camera.setProjectionFov(34, aspect, 0.1, 20.0, fov);
+          }
+          return { w, h };
+        };
+
+        const initial = updateCanvasSize();
 
         engine = Filament.Engine.create(canvas);
         scene = engine.createScene();
@@ -185,10 +279,10 @@ export const FilamentAnatomy3D: React.FC<FilamentAnatomy3DProps> = ({
         view = engine.createView();
 
         const cameraEntity = Filament.EntityManager.get().create();
-        const camera = engine.createCamera(cameraEntity);
+        camera = engine.createCamera(cameraEntity);
         view.setCamera(camera);
         view.setScene(scene);
-        view.setViewport([0, 0, w, h]);
+        view.setViewport([0, 0, initial.w, initial.h]);
 
         renderer.setClearOptions({
           clearColor: [0.025, 0.038, 0.058, 1.0],
@@ -206,7 +300,6 @@ export const FilamentAnatomy3D: React.FC<FilamentAnatomy3DProps> = ({
           // fallback cleanly if IBL builder unavailable
         }
 
-        // Key SUN + Teal Rim Light
         const sun = Filament.EntityManager.get().create();
         scene.addEntity(sun);
         Filament.LightManager.Builder(Filament.LightManager$Type.SUN)
@@ -236,6 +329,7 @@ export const FilamentAnatomy3D: React.FC<FilamentAnatomy3DProps> = ({
 
         const loader = engine.createAssetLoader();
         asset = loader.createAsset(glbBytes);
+        // Add entities ONLY once when loadResources finishes
         asset.loadResources(
           () => {
             if (!cancelled && scene && asset) {
@@ -247,17 +341,21 @@ export const FilamentAnatomy3D: React.FC<FilamentAnatomy3DProps> = ({
           null,
           30
         );
-        scene.addEntities(asset.getEntities());
 
         const animator = asset.getInstance().getAnimator();
         let animCursor = 0;
         let lastFrameMs = performance.now();
 
-        const aspect = w / h;
+        const aspect = initial.w / initial.h;
         const fov = aspect < 1 ? Filament.Camera$Fov.HORIZONTAL : Filament.Camera$Fov.VERTICAL;
         camera.setProjectionFov(34, aspect, 0.1, 20.0, fov);
 
-        setStatus('ready');
+        if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+          resizeObserver = new ResizeObserver(() => {
+            updateCanvasSize();
+          });
+          resizeObserver.observe(containerRef.current);
+        }
 
         const renderLoop = (nowMs: number) => {
           if (cancelled) return;
@@ -273,7 +371,6 @@ export const FilamentAnatomy3D: React.FC<FilamentAnatomy3DProps> = ({
             animator.updateBoneMatrices();
           }
 
-          // Pop any newly ready renderables into the scene
           try {
             while (true) {
               const ent = asset.popRenderable();
@@ -288,7 +385,6 @@ export const FilamentAnatomy3D: React.FC<FilamentAnatomy3DProps> = ({
             // ignore if popRenderable not needed
           }
 
-          // Smooth camera orbit interpolation
           const orb = orbitRef.current;
           orb.yaw += (orb.targetYaw - orb.yaw) * 0.14;
           orb.pitch += (orb.targetPitch - orb.pitch) * 0.14;
@@ -310,11 +406,17 @@ export const FilamentAnatomy3D: React.FC<FilamentAnatomy3DProps> = ({
         rafId = window.requestAnimationFrame(renderLoop);
       })
       .catch(() => {
-        if (!cancelled) setStatus('error');
+        if (!cancelled) {
+          setViewMode('2d');
+          setStatus('fallback');
+        }
       });
 
     return () => {
       cancelled = true;
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
+      resizeObserver?.disconnect();
       if (rafId) window.cancelAnimationFrame(rafId);
       try {
         if (engine && asset) {
@@ -341,87 +443,147 @@ export const FilamentAnatomy3D: React.FC<FilamentAnatomy3DProps> = ({
   return (
     <div className="space-y-2.5">
       <div
+        ref={containerRef}
         className={`relative w-full ${heightClass} rounded-2xl overflow-hidden bg-[#06090D] border border-white/[0.08]`}
       >
-        <canvas
-          ref={canvasRef}
-          onPointerDown={(e) => {
-            orbitRef.current.dragging = true;
-            orbitRef.current.lastX = e.clientX;
-            orbitRef.current.lastY = e.clientY;
-            (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-          }}
-          onPointerMove={(e) => {
-            if (!orbitRef.current.dragging) return;
-            const dx = e.clientX - orbitRef.current.lastX;
-            const dy = e.clientY - orbitRef.current.lastY;
-            orbitRef.current.lastX = e.clientX;
-            orbitRef.current.lastY = e.clientY;
-            orbitRef.current.targetYaw -= dx * 0.012;
-            orbitRef.current.targetPitch = Math.max(
-              -0.45,
-              Math.min(0.65, orbitRef.current.targetPitch + dy * 0.008)
-            );
-          }}
-          onPointerUp={() => {
-            orbitRef.current.dragging = false;
-          }}
-          onPointerCancel={() => {
-            orbitRef.current.dragging = false;
-          }}
-          className="w-full h-full touch-none block cursor-grab active:cursor-grabbing"
-        />
+        {viewMode === '3d' ? (
+          <>
+            <canvas
+              ref={canvasRef}
+              onPointerDown={(e) => {
+                orbitRef.current.dragging = true;
+                orbitRef.current.lastX = e.clientX;
+                orbitRef.current.lastY = e.clientY;
+                (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+              }}
+              onPointerMove={(e) => {
+                if (!orbitRef.current.dragging) return;
+                const dx = e.clientX - orbitRef.current.lastX;
+                const dy = e.clientY - orbitRef.current.lastY;
+                orbitRef.current.lastX = e.clientX;
+                orbitRef.current.lastY = e.clientY;
+                orbitRef.current.targetYaw -= dx * 0.012;
+                orbitRef.current.targetPitch = Math.max(
+                  -0.45,
+                  Math.min(0.65, orbitRef.current.targetPitch + dy * 0.008)
+                );
+              }}
+              onPointerUp={() => {
+                orbitRef.current.dragging = false;
+              }}
+              onPointerCancel={() => {
+                orbitRef.current.dragging = false;
+              }}
+              className="w-full h-full touch-none block cursor-grab active:cursor-grabbing"
+            />
 
-        {/* Orbit Presets */}
-        <div className="absolute top-2.5 start-2.5 flex items-center gap-1 bg-[#0B0F14]/80 backdrop-blur-md rounded-xl p-1 border border-white/[0.08]">
-          {[
-            { label: 'أمام', yaw: 0 },
-            { label: '3/4', yaw: 0.55 },
-            { label: 'خلف', yaw: Math.PI },
-          ].map((preset) => (
-            <button
-              key={preset.label}
-              type="button"
-              onClick={() => setViewAngle(preset.yaw)}
-              className="px-2 py-0.5 rounded-lg text-[10px] font-medium text-[#CBD5E1] hover:text-[#2DD4BF]"
-            >
-              {preset.label}
-            </button>
-          ))}
-        </div>
+            {/* Orbit Presets */}
+            <div className="absolute top-2.5 start-2.5 flex items-center gap-1 bg-[#0B0F14]/80 backdrop-blur-md rounded-xl p-1 border border-white/[0.08]">
+              {[
+                { label: 'أمام', yaw: 0 },
+                { label: '3/4', yaw: 0.55 },
+                { label: 'خلف', yaw: Math.PI },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => setViewAngle(preset.yaw)}
+                  className="min-h-[28px] px-2 py-0.5 rounded-lg text-[10px] font-medium text-[#CBD5E1] hover:text-[#2DD4BF]"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
 
-        {/* Lyfta-style Slow-Motion & Pause Controls in Exercise Mode */}
-        {mode === 'exercise' && (
-          <div className="absolute top-2.5 end-2.5 flex items-center gap-1 bg-[#0B0F14]/80 backdrop-blur-md rounded-xl p-1 border border-white/[0.08]">
-            <button
-              type="button"
-              onClick={() => setSpeed((s) => (s === 1 ? 0.5 : 1))}
-              className="px-2 py-0.5 rounded-lg text-[10px] font-semibold text-[#E5B869] tabular-nums"
-            >
-              {speed}x
-            </button>
-            <button
-              type="button"
-              onClick={() => setPaused((p) => !p)}
-              className="px-2 py-0.5 rounded-lg text-[10px] font-medium text-[#2DD4BF]"
-            >
-              {paused ? 'تشغيل' : 'إيقاف'}
-            </button>
-          </div>
-        )}
+            <div className="absolute top-2.5 end-2.5 flex items-center gap-1 bg-[#0B0F14]/80 backdrop-blur-md rounded-xl p-1 border border-white/[0.08]">
+              {mode === 'exercise' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setSpeed((s) => (s === 1 ? 0.5 : 1))}
+                    className="min-h-[28px] px-2 py-0.5 rounded-lg text-[10px] font-semibold text-[#E5B869] tabular-nums"
+                  >
+                    {speed}x
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaused((p) => !p)}
+                    className="min-h-[28px] px-2 py-0.5 rounded-lg text-[10px] font-medium text-[#2DD4BF]"
+                  >
+                    {paused ? 'تشغيل' : 'إيقاف'}
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setViewMode('2d')}
+                className="min-h-[28px] px-2 py-0.5 rounded-lg text-[10px] font-semibold text-[#CBD5E1] hover:text-[#E5B869]"
+              >
+                2D
+              </button>
+            </div>
 
-        <span className="absolute bottom-2 end-2.5 text-[10px] text-[#64748B] pointer-events-none">
-          اسحب للتدوير 360° · Google Filament
-        </span>
+            <span className="absolute bottom-2 end-2.5 text-[10px] text-[#64748B] pointer-events-none">
+              اسحب للتدوير 360° · Google Filament
+            </span>
 
-        {status === 'loading' && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[#06090D]/80 text-xs text-[#2DD4BF]">
-            جاري تشغيل محرك Filament 3D...
-          </div>
-        )}
-        {status === 'error' && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[#06090D]/90 text-xs text-[#94A3B8]">
-            تعذر تشغيل WebGL2 ثلاثي الأبعاد
+            {status === 'loading' && (
+              <div className="absolute inset-0 flex items-center justify-center bg-[#06090D]/80 text-xs text-[#2DD4BF]">
+                جاري تشغيل العرض التفاعلي...
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="relative w-full h-full flex items-center justify-center p-3">
+            <div className="absolute top-2.5 start-2.5 flex items-center gap-1 bg-[#0B0F14]/85 rounded-xl p-1 border border-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => setSvgView('front')}
+                className={`min-h-[28px] px-2.5 rounded-lg text-[10px] font-semibold ${
+                  svgView === 'front' ? 'bg-[#2DD4BF]/20 text-[#2DD4BF]' : 'text-[#94A3B8]'
+                }`}
+              >
+                أمام
+              </button>
+              <button
+                type="button"
+                onClick={() => setSvgView('back')}
+                className={`min-h-[28px] px-2.5 rounded-lg text-[10px] font-semibold ${
+                  svgView === 'back' ? 'bg-[#2DD4BF]/20 text-[#2DD4BF]' : 'text-[#94A3B8]'
+                }`}
+              >
+                خلف
+              </button>
+            </div>
+
+            {supportsWebGL2() && !force2D && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStatus('loading');
+                  setViewMode('3d');
+                }}
+                className="absolute top-2.5 end-2.5 min-h-[30px] px-2.5 rounded-xl bg-[#0B0F14]/85 border border-white/[0.1] text-[10px] font-semibold text-[#2DD4BF]"
+              >
+                3D
+              </button>
+            )}
+
+            {render2DFallback ? (
+              <div className="w-full h-full flex items-center justify-center">
+                {render2DFallback(svgView)}
+              </div>
+            ) : (
+              <div className="text-center space-y-1.5 text-xs text-[#94A3B8]">
+                <p className="font-semibold text-[#CBD5E1]">وضع العرض التشريحي المبسط</p>
+                {selectedMuscle && (
+                  <p className="text-[11px] text-[#2DD4BF]">
+                    {MUSCLE_AR[selectedMuscle]}:{' '}
+                    {recoveryPercents?.[selectedMuscle] ?? 100}%
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

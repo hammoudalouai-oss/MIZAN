@@ -97,12 +97,25 @@ import {
   saveLocalChurnPrediction,
   syncAnonymizedRetention,
 } from './core/churn';
-import { extractIngestEventFromUrl } from './ecosystem/mizanBridge';
+import {
+  MIZAN_ECOSYSTEM_APPS,
+  appendIngestedEventId,
+  computeHandoffRewards,
+  computeWorkoutTotalVolumeKg,
+  decodeVerifiedHandoff,
+  extractHandoffFromUrl,
+  isDuplicateHandoffEvent,
+  sortWorkoutsSafely,
+  type EcosystemEventV2,
+  type HandoffParseResult,
+} from './ecosystem/mizanBridge';
 
 export default function App() {
   const [mizanState, setMizanState] = useState<MizanState | null>(() =>
     storageService.loadState()
   );
+  const mizanStateRef = useRef<MizanState | null>(mizanState);
+  mizanStateRef.current = mizanState;
   const [lastRewardFeedback, setLastRewardFeedback] = useState<{
     id: number;
     clarityDelta: number;
@@ -113,6 +126,9 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(false);
   const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
   const [cloudSyncFeedback, setCloudSyncFeedback] = useState<string | null>(null);
+  const [pendingHandoff, setPendingHandoff] = useState<EcosystemEventV2 | null>(null);
+  const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
+  const handoffNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cloudSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1046,9 +1062,7 @@ export default function App() {
     setMizanState((prev) => {
       if (!prev || imported.length === 0) return prev;
       const now = new Date().toISOString();
-      const nextWorkouts = [...imported, ...prev.body.workouts].sort((a, b) =>
-        b.createdAt.localeCompare(a.createdAt)
-      );
+      const nextWorkouts = sortWorkoutsSafely([...imported, ...prev.body.workouts]);
 
       const gearEval = autoUnlockGear(
         nextWorkouts,
@@ -3021,41 +3035,164 @@ export default function App() {
     [pushRewardFeedback]
   );
 
-  // Ingest ecosystem events from satellite apps (عَزْم AZM, بَيَان BAYAN, إِتْقَان ITQAN)
-  useEffect(() => {
-    const ingestFromUrl = (rawUrl: string) => {
-      const incoming = extractIngestEventFromUrl(rawUrl);
-      if (!incoming) return false;
+  const showHandoffNotice = useCallback((msg: string) => {
+    setHandoffNotice(msg);
+    if (handoffNoticeTimerRef.current) clearTimeout(handoffNoticeTimerRef.current);
+    handoffNoticeTimerRef.current = setTimeout(() => {
+      setHandoffNotice(null);
+    }, 4500);
+  }, []);
 
-      if (Array.isArray(incoming.workouts) && incoming.workouts.length > 0) {
-        handleImportWorkouts(incoming.workouts);
-      } else {
-        handleLogToolEvent({
-          domain: incoming.domain,
-          eventType: incoming.eventType,
-          pointsDelta: incoming.pointsDelta,
-          clarityDelta: incoming.clarityDelta,
-          causalTag: incoming.title,
-        });
+  const clearHandoffUrl = useCallback(() => {
+    try {
+      const cleanUrl = new URL(window.location.href);
+      let dirty = false;
+      if (cleanUrl.pathname === '/ingest' || cleanUrl.pathname.endsWith('/ingest')) {
+        cleanUrl.pathname = '/';
+        dirty = true;
       }
-      hapticsService.success();
-      return true;
-    };
+      if (cleanUrl.hash) {
+        cleanUrl.hash = '';
+        dirty = true;
+      }
+      if (cleanUrl.searchParams.has('mizan_ingest') || cleanUrl.searchParams.has('event')) {
+        cleanUrl.searchParams.delete('mizan_ingest');
+        cleanUrl.searchParams.delete('event');
+        dirty = true;
+      }
+      if (dirty) {
+        window.history.replaceState({}, '', cleanUrl.toString());
+      }
+    } catch {
+      // ignore URL cleanup errors
+    }
+  }, []);
 
+  const stageHandoffResult = useCallback(
+    (result: HandoffParseResult | null, fromUrl: boolean): boolean => {
+      if (!result) return false;
+      if (!result.ok) {
+        showHandoffNotice(result.message);
+        if (fromUrl) clearHandoffUrl();
+        return false;
+      }
+      const existingIds = mizanStateRef.current?.ingestedEventIds ?? [];
+      if (isDuplicateHandoffEvent(result.event.id, existingIds)) {
+        showHandoffNotice('تم استيراد هذه الجلسة مسبقاً — لم يتم تكرار النقاط.');
+        if (fromUrl) clearHandoffUrl();
+        return false;
+      }
+      setPendingHandoff(result.event);
+      return true;
+    },
+    [clearHandoffUrl, showHandoffNotice]
+  );
+
+  const handleRequestHandoffToken = useCallback(
+    (rawToken: string): { ok: boolean; message: string } => {
+      const res = decodeVerifiedHandoff(rawToken, 'clipboard');
+      if (!res.ok) {
+        showHandoffNotice(res.message);
+        return { ok: false, message: res.message };
+      }
+      const existingIds = mizanStateRef.current?.ingestedEventIds ?? [];
+      if (isDuplicateHandoffEvent(res.event.id, existingIds)) {
+        const msg = 'تم استيراد هذه الجلسة مسبقاً — لم يتم تكرار النقاط.';
+        showHandoffNotice(msg);
+        return { ok: false, message: msg };
+      }
+      setPendingHandoff(res.event);
+      return { ok: true, message: 'تم التحقق من رمز المزامنة — راجع التفاصيل للتأكيد.' };
+    },
+    [showHandoffNotice]
+  );
+
+  const handleConfirmPendingHandoff = useCallback(() => {
+    const ev = pendingHandoff;
+    if (!ev) return;
+
+    setMizanState((prev) => {
+      if (!prev) return prev;
+      const existingIds = prev.ingestedEventIds ?? [];
+      if (isDuplicateHandoffEvent(ev.id, existingIds)) {
+        return prev;
+      }
+
+      const now = new Date().toISOString();
+      const incomingWorkouts = Array.isArray(ev.workouts) ? ev.workouts : [];
+      const rewards = computeHandoffRewards(incomingWorkouts.length, prev.lifeEvents);
+
+      const nextWorkouts =
+        incomingWorkouts.length > 0
+          ? sortWorkoutsSafely([...incomingWorkouts, ...prev.body.workouts])
+          : prev.body.workouts;
+
+      const gearEval =
+        incomingWorkouts.length > 0
+          ? autoUnlockGear(
+              nextWorkouts,
+              prev.body.unlockedGearIds,
+              prev.wishlist,
+              getPreferredCurrency(prev)
+            )
+          : { newlyUnlockedIds: [], injectedWishlistItems: [] };
+
+      const handoffEvent = createLifeEvent({
+        domain: ev.domain,
+        eventType: 'ecosystem_handoff_import',
+        clarityDelta: rewards.clarityDelta,
+        pointsDelta: rewards.pointsDelta,
+        causalTag: ev.title,
+        createdAt: now,
+      });
+
+      pushRewardFeedback(rewards.clarityDelta, rewards.pointsDelta);
+
+      return {
+        ...prev,
+        clarity: applyClarityDelta(prev.clarity, rewards.clarityDelta),
+        points: prev.points + rewards.pointsDelta,
+        wishlist: [...prev.wishlist, ...gearEval.injectedWishlistItems],
+        body: {
+          ...prev.body,
+          workouts: nextWorkouts,
+          unlockedGearIds: [
+            ...prev.body.unlockedGearIds,
+            ...gearEval.newlyUnlockedIds,
+          ],
+          lastGearCelebrateAt:
+            gearEval.newlyUnlockedIds.length > 0
+              ? now
+              : prev.body.lastGearCelebrateAt,
+        },
+        lifeEvents: [...prev.lifeEvents, handoffEvent],
+        ingestedEventIds: appendIngestedEventId(existingIds, ev.id),
+        updatedAt: now,
+      };
+    });
+
+    hapticsService.success();
+    setPendingHandoff(null);
+    clearHandoffUrl();
+    showHandoffNotice('تم استيراد التمرين بنجاح وتحديث بياناتك.');
+  }, [clearHandoffUrl, pendingHandoff, pushRewardFeedback, showHandoffNotice]);
+
+  const handleCancelPendingHandoff = useCallback(() => {
+    setPendingHandoff(null);
+    clearHandoffUrl();
+  }, [clearHandoffUrl]);
+
+  // Verified handoff listener (/ingest#<token>, mizan://ingest?event=<token>, or deep-link bridge)
+  useEffect(() => {
     const processCurrentUrl = () => {
-      if (ingestFromUrl(window.location.href)) {
-        try {
-          const cleanUrl = new URL(window.location.href);
-          cleanUrl.searchParams.delete('mizan_ingest');
-          cleanUrl.searchParams.delete('event');
-          window.history.replaceState({}, '', cleanUrl.toString());
-        } catch {
-          // ignore URL cleanup errors
-        }
+      const parsed = extractHandoffFromUrl(window.location.href);
+      if (parsed) {
+        stageHandoffResult(parsed, true);
       }
       const win = window as unknown as { __MIZAN_PENDING_DEEPLINK__?: string };
       if (win.__MIZAN_PENDING_DEEPLINK__) {
-        ingestFromUrl(win.__MIZAN_PENDING_DEEPLINK__);
+        const deepRes = extractHandoffFromUrl(win.__MIZAN_PENDING_DEEPLINK__);
+        stageHandoffResult(deepRes, false);
         delete win.__MIZAN_PENDING_DEEPLINK__;
       }
     };
@@ -3063,7 +3200,8 @@ export default function App() {
     const handleDeepLinkEvent = (ev: Event) => {
       const detail = (ev as CustomEvent<string>).detail;
       if (typeof detail === 'string') {
-        ingestFromUrl(detail);
+        const deepRes = extractHandoffFromUrl(detail);
+        stageHandoffResult(deepRes, false);
         const win = window as unknown as { __MIZAN_PENDING_DEEPLINK__?: string };
         delete win.__MIZAN_PENDING_DEEPLINK__;
       }
@@ -3078,7 +3216,7 @@ export default function App() {
       window.removeEventListener('popstate', processCurrentUrl);
       window.removeEventListener('mizan:deeplink', handleDeepLinkEvent);
     };
-  }, [handleImportWorkouts, handleLogToolEvent]);
+  }, [stageHandoffResult]);
 
   const handleImportBackupState = useCallback((rawJson: string): boolean => {
     const imported = storageService.importBackupState(rawJson);
@@ -3087,8 +3225,102 @@ export default function App() {
     return true;
   }, []);
 
+  const pendingHandoffMeta = pendingHandoff
+    ? MIZAN_ECOSYSTEM_APPS[pendingHandoff.sourceApp]
+    : null;
+  const pendingWorkoutCount = pendingHandoff?.workouts?.length ?? 0;
+  const pendingVolumeKg = pendingHandoff?.workouts
+    ? computeWorkoutTotalVolumeKg(pendingHandoff.workouts)
+    : 0;
+  const pendingPreviewRewards =
+    pendingHandoff && mizanState
+      ? computeHandoffRewards(pendingWorkoutCount, mizanState.lifeEvents)
+      : null;
+
   return (
     <div className="min-h-[100dvh] w-full bg-[#05080C] bg-[radial-gradient(ellipse_at_top,rgba(45,212,191,0.10),#05080C_58%)] flex flex-col items-center">
+      {handoffNotice && (
+        <div
+          role="status"
+          className="fixed top-3 inset-x-4 max-w-[400px] mx-auto z-[70] rounded-2xl border border-[#E5B869]/40 bg-[#131A22]/95 px-4 py-3 text-xs text-[#F8FAFC] shadow-2xl backdrop-blur-md text-center"
+        >
+          {handoffNotice}
+        </div>
+      )}
+
+      {pendingHandoff && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="handoff-confirm-title"
+          className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-[400px] rounded-3xl border border-white/[0.14] bg-[#0B0F14] p-5 space-y-4 shadow-2xl">
+            <div className="space-y-1">
+              <p className="text-[11px] font-semibold text-[#2DD4BF]">
+                طلب مزامنة مُتحقَّق منه · {pendingHandoffMeta?.arabicName ?? pendingHandoff.sourceApp}
+              </p>
+              <h2 id="handoff-confirm-title" className="text-base font-bold text-[#F8FAFC]">
+                {pendingHandoff.title}
+              </h2>
+            </div>
+
+            <div className="rounded-2xl border border-white/[0.08] bg-[#131A22]/85 p-3.5 space-y-2 text-xs text-[#CBD5E1] tabular-nums">
+              <div className="flex items-center justify-between">
+                <span className="text-[#94A3B8]">المصدر</span>
+                <span className="font-semibold text-[#F8FAFC]">
+                  {pendingHandoffMeta?.arabicName} ({pendingHandoffMeta?.latinName})
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[#94A3B8]">عدد الجلسات</span>
+                <span className="font-semibold text-[#2DD4BF]">{pendingWorkoutCount}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[#94A3B8]">إجمالي الحجم</span>
+                <span className="font-semibold text-[#E5B869]">{pendingVolumeKg} كجم</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[#94A3B8]">التاريخ</span>
+                <span>{isoToLocalDateKey(pendingHandoff.createdAt)}</span>
+              </div>
+              {pendingPreviewRewards && (
+                <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-[#94A3B8]">
+                  <span>تقدير مِيزَان اليوم</span>
+                  <span className="text-[#2DD4BF] font-semibold">
+                    +{pendingPreviewRewards.pointsDelta} نقطة · +{pendingPreviewRewards.clarityDelta} صفاء
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {!mizanState?.onboarded && (
+              <p className="text-[11px] text-[#E5B869]">
+                أكمل الإعداد الأولي أولاً لحفظ التمرين في سجلّك.
+              </p>
+            )}
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={handleCancelPendingHandoff}
+                className="min-h-[46px] rounded-2xl border border-white/[0.12] bg-white/[0.04] text-xs font-semibold text-[#CBD5E1] hover:bg-white/[0.08]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={!mizanState?.onboarded}
+                onClick={handleConfirmPendingHandoff}
+                className="min-h-[46px] rounded-2xl bg-[#2DD4BF] text-[#0B0F14] text-xs font-bold disabled:opacity-40"
+              >
+                استيراد
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {gmpQuotaExceeded && (
         <div className="w-full bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
           <span>
@@ -3272,6 +3504,7 @@ export default function App() {
             onCloudPull={() => void handleCloudPull()}
             onLogToolEvent={handleLogToolEvent}
             onImportBackupState={handleImportBackupState}
+            onRequestHandoffToken={handleRequestHandoffToken}
           />
         )}
         </Suspense>

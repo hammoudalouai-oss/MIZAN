@@ -55,6 +55,7 @@ interface PerformanceViewProps {
     exercises?: ExerciseSetEntry[];
   }) => void;
   onImportWorkouts: (workouts: WorkoutLog[]) => void;
+  onRequestHandoffToken?: (rawToken: string) => { ok: boolean; message: string };
   onLogSleepHours: (hours: number) => void;
   onToggleHydration: () => void;
   onUpdatePyramid: (pyramid: GoalPyramid) => void;
@@ -173,6 +174,7 @@ export const PerformanceView: React.FC<PerformanceViewProps> = (props) => {
           body={props.body}
           onLogWorkout={props.onLogWorkout}
           onImportWorkouts={props.onImportWorkouts}
+          onRequestHandoffToken={props.onRequestHandoffToken}
           onLogSleepHours={props.onLogSleepHours}
           onToggleHydration={props.onToggleHydration}
         />

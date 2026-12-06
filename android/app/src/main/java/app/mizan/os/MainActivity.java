@@ -187,7 +187,7 @@ public class MainActivity extends Activity {
                     startActivity(new Intent(Intent.ACTION_VIEW, uri));
                     return true;
                 } catch (Exception ignored) {
-                    return false;
+                    return true;
                 }
             }
 
@@ -205,6 +205,10 @@ public class MainActivity extends Activity {
                     String origin,
                     GeolocationPermissions.Callback callback
             ) {
+                if (!isAllowedLocalOrigin(origin)) {
+                    callback.invoke(origin, false, false);
+                    return;
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                         && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
                                 != PackageManager.PERMISSION_GRANTED
@@ -375,10 +379,15 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static boolean isAllowedLocalOrigin(String originOrUrl) {
+        if (originOrUrl == null) return false;
+        Uri parsed = Uri.parse(originOrUrl);
+        return "https".equalsIgnoreCase(parsed.getScheme())
+                && VIRTUAL_HOST.equalsIgnoreCase(parsed.getHost());
+    }
+
     private static Map<String, String> corsHeaders() {
-        Map<String, String> headers = new HashMap<>();
-        headers.put("Access-Control-Allow-Origin", "*");
-        return headers;
+        return new HashMap<>();
     }
 
     private static String guessMimeType(String path) {
@@ -406,14 +415,39 @@ public class MainActivity extends Activity {
                 || "image/svg+xml".equals(mime);
     }
 
+    private boolean isWebViewOnTrustedLocalOrigin() {
+        if (webView == null) return false;
+        final String[] holder = new String[1];
+        final Object lock = new Object();
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            return isAllowedLocalOrigin(webView.getUrl());
+        }
+        synchronized (lock) {
+            webView.post(() -> {
+                synchronized (lock) {
+                    holder[0] = webView.getUrl();
+                    lock.notifyAll();
+                }
+            });
+            try {
+                lock.wait(300);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        return isAllowedLocalOrigin(holder[0]);
+    }
+
     private class MizanRetentionBridge {
         @JavascriptInterface
         public void setOptIn(boolean enabled) {
+            if (!isWebViewOnTrustedLocalOrigin()) return;
             WifiReminderJobService.syncSchedule(MainActivity.this, enabled);
         }
 
         @JavascriptInterface
         public String getRingerMode() {
+            if (!isWebViewOnTrustedLocalOrigin()) return "normal";
             return WifiReminderJobService.readRingerMode(MainActivity.this);
         }
     }

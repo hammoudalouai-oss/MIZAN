@@ -1,37 +1,36 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Copy, Download, Share2, X } from 'lucide-react';
 import { MUSCLE_LABELS, type AzmWorkoutRecord } from '../data/exercises';
+import {
+  formatLatinArabicDate,
+  isoToLocalDateKey,
+  kgToDisplay,
+  type AzmUnit,
+} from '../core/workoutSession';
 
 interface WorkoutShareCardProps {
   workout: AzmWorkoutRecord;
-  unit: 'kg' | 'lbs';
+  unit: AzmUnit;
   onClose: () => void;
-}
-
-function toDisplayWeight(kg: number, unit: 'kg' | 'lbs'): number {
-  return unit === 'lbs' ? Math.round(kg * 2.20462) : Math.round(kg * 10) / 10;
 }
 
 export function buildTelegramWorkoutText(
   workout: AzmWorkoutRecord,
-  unit: 'kg' | 'lbs'
+  unit: AzmUnit
 ): string {
-  const dateStr = new Date(workout.createdAt).toLocaleDateString('ar-DZ', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
+  const dateStr = formatLatinArabicDate(workout.createdAt, true);
   const musclesStr = workout.muscles.map((m) => MUSCLE_LABELS[m]).join(' · ');
-  const vol = toDisplayWeight(workout.totalVolumeKg, unit);
+  const vol = kgToDisplay(workout.totalVolumeKg, unit);
+  const unitAr = unit === 'lbs' ? 'رطل' : 'كغ';
   const lines = [
     `🏋️‍♂️ حصة تمرين — عَزْم (AZM × مِيزَان)`,
     `📅 ${dateStr}`,
     `💪 العضلات: ${musclesStr}`,
-    `🔥 الحجم الكلي: ${vol} ${unit}`,
+    `🔥 الحجم الكلي: ${vol} ${unitAr}`,
     ``,
     ...workout.exercises.slice(0, 6).map(
       (ex, i) =>
-        `${i + 1}. ${ex.name} — ${ex.sets}×${ex.reps} @ ${toDisplayWeight(ex.weightKg, unit)} ${unit}`
+        `${i + 1}. ${ex.name} — ${ex.sets}×${ex.reps} @ ${kgToDisplay(ex.weightKg, unit)} ${unitAr}`
     ),
   ];
   return lines.join('\n');
@@ -55,18 +54,20 @@ export const WorkoutShareCard: React.FC<WorkoutShareCardProps> = ({
     const h = 1000;
     canvas.width = w;
     canvas.height = h;
+    const fontFamily = '"IBM Plex Sans Arabic", system-ui, sans-serif';
+    const unitLabel = unit === 'lbs' ? 'lbs' : 'كغ';
 
     // Obsidian background + subtle radial teal/gold glow
     ctx.fillStyle = '#06090D';
     ctx.fillRect(0, 0, w, h);
 
-    const g1 = ctx.createRadialGradient(650, 120, 20, 650, 120, 420);
+    const g1 = ctx.createRadialGradient(150, 120, 20, 150, 120, 420);
     g1.addColorStop(0, 'rgba(45, 212, 191, 0.22)');
     g1.addColorStop(1, 'rgba(45, 212, 191, 0)');
     ctx.fillStyle = g1;
     ctx.fillRect(0, 0, w, h);
 
-    const g2 = ctx.createRadialGradient(140, 820, 20, 140, 820, 420);
+    const g2 = ctx.createRadialGradient(650, 820, 20, 650, 820, 420);
     g2.addColorStop(0, 'rgba(229, 184, 105, 0.18)');
     g2.addColorStop(1, 'rgba(229, 184, 105, 0)');
     ctx.fillStyle = g2;
@@ -79,46 +80,49 @@ export const WorkoutShareCard: React.FC<WorkoutShareCardProps> = ({
     ctx.roundRect(36, 36, w - 72, h - 72, 40);
     ctx.stroke();
 
-    // Brand Header
+    // RTL Arabic Alignment (right edge = w - 80)
+    const rightX = w - 80;
+    const leftX = 80;
+
+    ctx.direction = 'rtl';
+    ctx.textAlign = 'right';
     ctx.fillStyle = '#2DD4BF';
-    ctx.font = 'bold 34px sans-serif';
-    ctx.fillText('عَزْم · AZM', 80, 115);
+    ctx.font = `bold 36px ${fontFamily}`;
+    ctx.fillText('عَزْم · AZM', rightX, 115);
 
     ctx.fillStyle = '#94A3B8';
-    ctx.font = '22px sans-serif';
-    const dateStr = new Date(workout.createdAt).toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
-    ctx.fillText(`MIZAN ECOSYSTEM  •  ${dateStr}`, 80, 155);
+    ctx.font = `22px ${fontFamily}`;
+    const dateStr = formatLatinArabicDate(workout.createdAt, true);
+    ctx.fillText(`منظومة مِيزَان  •  ${dateStr}`, rightX, 156);
 
-    // Big Volume Metric
+    // Big Volume Metric (Latin numerals)
     ctx.fillStyle = '#E5B869';
-    ctx.font = 'bold 78px sans-serif';
-    ctx.fillText(`${toDisplayWeight(workout.totalVolumeKg, unit)} ${unit}`, 80, 275);
+    ctx.font = `bold 74px ${fontFamily}`;
+    ctx.fillText(`${kgToDisplay(workout.totalVolumeKg, unit)} ${unitLabel}`, rightX, 274);
 
     ctx.fillStyle = '#CBD5E1';
-    ctx.font = '24px sans-serif';
+    ctx.font = `24px ${fontFamily}`;
     ctx.fillText(
-      `TOTAL VOLUME  •  ${workout.exercises.length} EXERCISES`,
-      80,
-      315
+      `إجمالي الحجم التدريبي  •  ${workout.exercises.length} تمارين`,
+      rightX,
+      316
     );
 
-    // Muscle Chips
-    let mx = 80;
+    // Muscle Chips from right to left
+    let rx = rightX;
     for (const m of workout.muscles.slice(0, 4)) {
-      const label = m.toUpperCase();
+      const label = MUSCLE_LABELS[m] ?? m;
+      ctx.font = `bold 20px ${fontFamily}`;
       const bw = ctx.measureText(label).width + 36;
+      const chipX = rx - bw;
       ctx.fillStyle = 'rgba(45, 212, 191, 0.15)';
       ctx.beginPath();
-      ctx.roundRect(mx, 355, bw, 44, 14);
+      ctx.roundRect(chipX, 355, bw, 44, 14);
       ctx.fill();
       ctx.fillStyle = '#2DD4BF';
-      ctx.font = 'bold 20px sans-serif';
-      ctx.fillText(label, mx + 18, 384);
-      mx += bw + 14;
+      ctx.textAlign = 'center';
+      ctx.fillText(label, chipX + bw / 2, 384);
+      rx = chipX - 14;
     }
 
     // Exercise Collage List
@@ -126,25 +130,30 @@ export const WorkoutShareCard: React.FC<WorkoutShareCardProps> = ({
     for (const ex of workout.exercises.slice(0, 6)) {
       ctx.fillStyle = 'rgba(19, 26, 34, 0.85)';
       ctx.beginPath();
-      ctx.roundRect(80, ey - 36, w - 160, 68, 18);
+      ctx.roundRect(leftX, ey - 36, w - 160, 68, 18);
       ctx.fill();
 
+      ctx.direction = 'rtl';
+      ctx.textAlign = 'right';
       ctx.fillStyle = '#F8FAFC';
-      ctx.font = 'bold 24px sans-serif';
-      ctx.fillText(ex.name.slice(0, 28), 104, ey + 6);
+      ctx.font = `bold 22px ${fontFamily}`;
+      ctx.fillText(ex.name.slice(0, 28), rightX - 24, ey + 6);
 
+      ctx.direction = 'ltr';
+      ctx.textAlign = 'left';
       ctx.fillStyle = '#E5B869';
-      ctx.font = 'bold 22px sans-serif';
-      const stat = `${ex.sets}×${ex.reps} · ${toDisplayWeight(ex.weightKg, unit)}${unit}`;
-      const sw = ctx.measureText(stat).width;
-      ctx.fillText(stat, w - 104 - sw, ey + 6);
+      ctx.font = `bold 21px ${fontFamily}`;
+      const stat = `${ex.sets}×${ex.reps} · ${kgToDisplay(ex.weightKg, unit)} ${unit}`;
+      ctx.fillText(stat, leftX + 24, ey + 6);
       ey += 82;
     }
 
     // Footer
+    ctx.direction = 'rtl';
+    ctx.textAlign = 'right';
     ctx.fillStyle = '#64748B';
-    ctx.font = '20px sans-serif';
-    ctx.fillText('Generated by AZM (OpenLyfta-inspired) • MIZAN OS', 80, h - 75);
+    ctx.font = `20px ${fontFamily}`;
+    ctx.fillText('تم التوليد محلياً بواسطة عَزْم · منظومة مِيزَان', rightX, h - 75);
   }, [workout, unit]);
 
   const handleDownloadPng = () => {
@@ -153,7 +162,7 @@ export const WorkoutShareCard: React.FC<WorkoutShareCardProps> = ({
     const url = canvas.toDataURL('image/png');
     const a = document.createElement('a');
     a.href = url;
-    a.download = `azm-workout-${workout.createdAt.slice(0, 10)}.png`;
+    a.download = `azm-workout-${isoToLocalDateKey(workout.createdAt)}.png`;
     a.click();
   };
 
@@ -168,7 +177,7 @@ export const WorkoutShareCard: React.FC<WorkoutShareCardProps> = ({
         if (blob) {
           const file = new File([blob], 'azm-workout.png', { type: 'image/png' });
           await navigator.share({
-            title: 'عَزْم · AZM Workout',
+            title: 'عَزْم · ملخص التمرين',
             text,
             files: [file],
           });
@@ -198,7 +207,7 @@ export const WorkoutShareCard: React.FC<WorkoutShareCardProps> = ({
             type="button"
             onClick={onClose}
             aria-label="إغلاق"
-            className="h-9 w-9 rounded-xl bg-white/[0.06] flex items-center justify-center text-[#CBD5E1]"
+            className="min-h-[44px] min-w-[44px] rounded-xl bg-white/[0.06] flex items-center justify-center text-[#CBD5E1]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -213,7 +222,7 @@ export const WorkoutShareCard: React.FC<WorkoutShareCardProps> = ({
           <button
             type="button"
             onClick={() => void handleNativeShare()}
-            className="min-h-[42px] rounded-xl bg-[#2DD4BF] text-[#0B0F14] text-xs font-bold flex items-center justify-center gap-1"
+            className="min-h-[44px] rounded-xl bg-[#2DD4BF] text-[#0B0F14] text-xs font-bold flex items-center justify-center gap-1"
           >
             <Share2 className="h-3.5 w-3.5" />
             <span>مشاركة</span>
@@ -221,7 +230,7 @@ export const WorkoutShareCard: React.FC<WorkoutShareCardProps> = ({
           <button
             type="button"
             onClick={handleDownloadPng}
-            className="min-h-[42px] rounded-xl bg-white/[0.06] border border-white/[0.1] text-xs font-semibold text-[#F8FAFC] flex items-center justify-center gap-1"
+            className="min-h-[44px] rounded-xl bg-white/[0.06] border border-white/[0.1] text-xs font-semibold text-[#F8FAFC] flex items-center justify-center gap-1"
           >
             <Download className="h-3.5 w-3.5 text-[#E5B869]" />
             <span>PNG</span>
@@ -233,7 +242,7 @@ export const WorkoutShareCard: React.FC<WorkoutShareCardProps> = ({
               setCopied(true);
               setTimeout(() => setCopied(false), 2000);
             }}
-            className="min-h-[42px] rounded-xl bg-white/[0.06] border border-white/[0.1] text-xs font-semibold text-[#CBD5E1] flex items-center justify-center gap-1"
+            className="min-h-[44px] rounded-xl bg-white/[0.06] border border-white/[0.1] text-xs font-semibold text-[#CBD5E1] flex items-center justify-center gap-1"
           >
             <Copy className="h-3.5 w-3.5 text-[#2DD4BF]" />
             <span>{copied ? 'نُسخ!' : 'تيليجرام'}</span>

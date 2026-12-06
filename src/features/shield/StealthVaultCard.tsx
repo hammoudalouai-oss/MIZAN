@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Eye, EyeOff, KeyRound, Lock, Plus, RotateCcw, Unlock } from 'lucide-react';
 import { hapticsService } from '../../services/hapticsService';
 import type { StealthVaultState } from '../../types/mizan';
-import { hashVaultPin, verifyVaultPin } from '../../utils/pinHash';
+import { hashVaultPin, verifyVaultPinWithStatus } from '../../utils/pinHash';
 
 interface StealthVaultCardProps {
   vault: StealthVaultState;
@@ -60,9 +60,14 @@ export const StealthVaultCard: React.FC<StealthVaultCardProps> = ({
             <KeyRound className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-[#F8FAFC]">الخزنة المحلية المحمية</h3>
-            <p className="text-xs text-[#94A3B8]">
-              عيّن رمز PIN من 4 أرقام لإخفاء مساراتك ورسالتك الخاصة (يُحفظ كـ Hash)
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-semibold text-[#F8FAFC]">الخزنة المحلية المحمية</h3>
+              <span className="rounded-lg bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-[#CBD5E1]">
+                قفل للشاشة فقط
+              </span>
+            </div>
+            <p className="text-xs text-[#94A3B8] mt-0.5">
+              عيّن رمز PIN من 4 أرقام لقفل شاشة الخزنة محلياً (يُحفظ كـ PBKDF2 Hash دون تشفير كامل لتخزين المتصفح)
             </p>
           </div>
         </div>
@@ -116,7 +121,12 @@ export const StealthVaultCard: React.FC<StealthVaultCardProps> = ({
           <div className="flex items-center gap-2.5">
             <Lock className="h-4.5 w-4.5 text-[#E5B869]" aria-hidden="true" />
             <div>
+            <div className="flex items-center gap-2">
               <h3 className="text-sm font-semibold text-[#F8FAFC]">الخزنة المحلية مقفلة</h3>
+              <span className="rounded-lg bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-[#CBD5E1]">
+                قفل للشاشة فقط
+              </span>
+            </div>
               <p className="text-xs text-[#8191A6]">أدخل رمز PIN المكون من 4 أرقام للفتح</p>
             </div>
           </div>
@@ -132,8 +142,8 @@ export const StealthVaultCard: React.FC<StealthVaultCardProps> = ({
               return;
             }
             const candidate = pinInput;
-            void verifyVaultPin(candidate, vault.pin).then((matched) => {
-              if (matched) {
+            void verifyVaultPinWithStatus(candidate, vault.pin).then(async ({ valid, needsRehash }) => {
+              if (valid) {
                 hapticsService.light();
                 setFailedAttempts(0);
                 setLockUntilMs(0);
@@ -142,6 +152,10 @@ export const StealthVaultCard: React.FC<StealthVaultCardProps> = ({
                   window.localStorage.removeItem('mizan:v1:vault_lock_until');
                 } catch {
                   // ignore
+                }
+                if (needsRehash) {
+                  const upgraded = await hashVaultPin(candidate);
+                  onSetPin(upgraded);
                 }
                 onToggleLock(false);
                 setPinInput('');
@@ -213,7 +227,7 @@ export const StealthVaultCard: React.FC<StealthVaultCardProps> = ({
               hapticsService.selection();
               setShowRealNames((prev) => !prev);
             }}
-            className="h-8 px-2.5 rounded-lg bg-white/[0.05] text-[11px] text-[#CBD5E1] flex items-center gap-1"
+            className="min-h-[44px] px-3 rounded-xl bg-white/[0.05] text-[11px] text-[#CBD5E1] flex items-center gap-1"
           >
             {showRealNames ? (
               <>
@@ -234,13 +248,17 @@ export const StealthVaultCard: React.FC<StealthVaultCardProps> = ({
               hapticsService.selection();
               onToggleLock(true);
             }}
-            className="h-8 px-2.5 rounded-lg bg-white/[0.05] text-[11px] text-[#E5B869] flex items-center gap-1"
+            className="min-h-[44px] px-3 rounded-xl bg-white/[0.05] text-[11px] text-[#E5B869] flex items-center gap-1"
           >
             <Lock className="h-3.5 w-3.5" aria-hidden="true" />
             <span>قفل</span>
           </button>
         </div>
       </div>
+
+      <p className="text-[11px] text-[#8191A6]">
+        قفل للشاشة فقط — بيانات الخزنة تبقى محلياً على هذا الجهاز لحفظ خصوصيتك اليومية.
+      </p>
 
       {/* Disguised Habits List */}
       <div className="space-y-2">

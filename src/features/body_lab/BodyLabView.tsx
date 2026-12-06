@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 import {
   MIZAN_ECOSYSTEM_APPS,
-  decodeEcosystemEvent,
 } from '../../ecosystem/mizanBridge';
 import {
   LYFTA_MCP_URL,
@@ -45,6 +44,7 @@ import type {
   WorkoutSplitId,
 } from '../../types/mizan';
 import { FilamentAnatomy3D } from '../../components/filament/FilamentAnatomy3D';
+import { MuscleRecoverySvg } from './MuscleRecoverySvg';
 
 interface BodyLabViewProps {
   body: BodyState;
@@ -57,6 +57,7 @@ interface BodyLabViewProps {
     exercises?: ExerciseSetEntry[];
   }) => void;
   onImportWorkouts: (workouts: WorkoutLog[]) => void;
+  onRequestHandoffToken?: (rawToken: string) => { ok: boolean; message: string };
   onLogSleepHours: (hours: number) => void;
   onToggleHydration: () => void;
 }
@@ -83,6 +84,7 @@ export const BodyLabView: React.FC<BodyLabViewProps> = ({
   body,
   onLogWorkout,
   onImportWorkouts,
+  onRequestHandoffToken,
   onLogSleepHours,
   onToggleHydration,
 }) => {
@@ -397,6 +399,17 @@ export const BodyLabView: React.FC<BodyLabViewProps> = ({
           }}
           selectedMuscle={selectedMuscle}
           heightClass="h-64"
+          render2DFallback={(side) => (
+            <MuscleRecoverySvg
+              view={side}
+              recoveryMap={recoveryMap}
+              selectedMuscle={selectedMuscle}
+              onSelectMuscle={(muscle) => {
+                setSelectedMuscle(muscle);
+                setSvgView(side);
+              }}
+            />
+          )}
         />
 
         {/* Quick Muscle Pills Row */}
@@ -817,21 +830,22 @@ export const BodyLabView: React.FC<BodyLabViewProps> = ({
           onClick={async () => {
             try {
               const clip = await navigator.clipboard.readText();
-              const decoded = decodeEcosystemEvent(clip.trim());
-              if (decoded?.workouts && decoded.workouts.length > 0) {
-                hapticsService.success();
-                onImportWorkouts(decoded.workouts);
-                setCsvFeedback(
-                  `تم استلام ${decoded.workouts.length} جلسة تمرين من تطبيق عَزْم.`
-                );
-              } else {
+              if (!clip.trim()) {
                 setCsvFeedback('انسخ رمز المزامنة من تطبيق عَزْم أولاً ثم اضغط هنا.');
+                return;
+              }
+              if (onRequestHandoffToken) {
+                const res = onRequestHandoffToken(clip.trim());
+                if (res.ok) hapticsService.light();
+                setCsvFeedback(res.message);
+              } else {
+                setCsvFeedback('افتح رابط المزامنة /ingest من تطبيق عَزْم لإتمام الاستيراد.');
               }
             } catch {
               setCsvFeedback('تعذر قراءة الحافظة — استخدم رابط المزامنة المباشر من داخل عَزْم.');
             }
           }}
-          className="w-full min-h-[40px] rounded-xl bg-white/[0.04] border border-white/[0.08] text-[11px] font-medium text-[#CBD5E1] hover:border-[#E5B869]/40 transition-colors"
+          className="w-full min-h-[44px] rounded-xl bg-white/[0.04] border border-white/[0.08] text-[11px] font-medium text-[#CBD5E1] hover:border-[#E5B869]/40 transition-colors"
         >
           استلام آخر تمرين من عَزْم (عبر الحافظة)
         </button>

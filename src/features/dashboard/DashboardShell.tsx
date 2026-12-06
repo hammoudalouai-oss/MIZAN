@@ -147,6 +147,7 @@ interface DashboardShellProps {
     exercises?: ExerciseSetEntry[];
   }) => void;
   onImportWorkouts: (workouts: WorkoutLog[]) => void;
+  onRequestHandoffToken?: (rawToken: string) => { ok: boolean; message: string };
   onLogSleepHours: (hours: number) => void;
   onToggleHydration: () => void;
   // V2 Module 2: Focus GPS
@@ -306,13 +307,40 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
   const [focusToastDeliverable, setFocusToastDeliverable] = useState('');
   const notifiedFocusSessionRef = useRef<string | null>(null);
 
-  // Live 1-second tick so prayer countdown and active Deep Work timer widgets stay accurate
+  // Minute-level clock tick (60s) + exact focus-end timer; high-frequency seconds live in leaf countdown components
   useEffect(() => {
     const timer = setInterval(() => {
       setNow(new Date());
-    }, 1000);
-    return () => clearInterval(timer);
+    }, 60_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        setNow(new Date());
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
+
+  useEffect(() => {
+    const sess = state.focus.activeSession;
+    if (!sess.active || !sess.endsAt || sess.awaitingDeliverable) return;
+    const msUntilEnd = new Date(sess.endsAt).getTime() - Date.now();
+    if (msUntilEnd <= 0) {
+      setNow(new Date());
+      return;
+    }
+    const endTimer = setTimeout(() => {
+      setNow(new Date());
+    }, Math.min(msUntilEnd + 50, 2_147_483_647));
+    return () => clearTimeout(endTimer);
+  }, [
+    state.focus.activeSession.active,
+    state.focus.activeSession.endsAt,
+    state.focus.activeSession.awaitingDeliverable,
+  ]);
 
   // Keyboard shortcuts Alt+1..5 for rapid tab navigation
   useEffect(() => {
@@ -711,7 +739,6 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
         return (
           <FocusTimerWidget
             state={state}
-            now={now}
             isPinned={isPinned}
             showPinControl={customizingWidgets}
             onTogglePin={props.onToggleWidgetPin}
@@ -766,11 +793,6 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
     }
   };
 
-  const activeCovenantRemainingMs =
-    state.shield.covenant.active && state.shield.covenant.endsAt
-      ? Math.max(0, new Date(state.shield.covenant.endsAt).getTime() - now.getTime())
-      : null;
-
   return (
     <LayoutGroup>
       <div className="relative min-h-[100dvh] bg-transparent flex flex-col">
@@ -785,39 +807,21 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
       </div>
 
       <main className="relative z-10 flex-1 px-6 pt-safe pb-[118px]">
-        {activeCovenantRemainingMs !== null && activeTab !== 'shield' && (
-          <div className="mb-3 rounded-2xl bg-[#0F766E]/25 border border-[#2DD4BF]/35 px-3.5 py-2 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => {
+        {state.shield.covenant.active &&
+          state.shield.covenant.endsAt &&
+          activeTab !== 'shield' && (
+            <ActiveCovenantBanner
+              endsAt={state.shield.covenant.endsAt}
+              onOpenShield={() => {
                 hapticsService.selection();
                 setActiveTab('shield');
               }}
-              className="flex items-center gap-2 text-xs text-[#F8FAFC] min-w-0"
-            >
-              <Shield className="h-3.5 w-3.5 text-[#2DD4BF] shrink-0" aria-hidden="true" />
-              <span className="truncate">
-                {activeCovenantRemainingMs === 0 ? 'اكتمل تحدي الـ 15 دقيقة!' : 'تحدي 15 دقيقة بدون تشتت نشط'}
-              </span>
-            </button>
-            {activeCovenantRemainingMs === 0 ? (
-              <button
-                type="button"
-                onClick={() => {
-                  hapticsService.success();
-                  props.onCompleteCovenant();
-                }}
-                className="px-2.5 py-1 rounded-xl bg-[#E5B869] text-[#0B0F14] text-[11px] font-semibold shrink-0"
-              >
-                استلام +50
-              </button>
-            ) : (
-              <span className="text-xs font-semibold text-[#2DD4BF] tabular-nums dir-ltr shrink-0">
-                {formatCountdownDuration(activeCovenantRemainingMs)}
-              </span>
-            )}
-          </div>
-        )}
+              onCompleteCovenant={() => {
+                hapticsService.success();
+                props.onCompleteCovenant();
+              }}
+            />
+          )}
         <AnimatePresence mode="wait" custom={tabDirection}>
           <motion.div
             key={activeTab}
@@ -993,6 +997,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
                   onChangeSegment={setPerformanceSegment}
                   onLogWorkout={props.onLogWorkout}
                   onImportWorkouts={props.onImportWorkouts}
+                  onRequestHandoffToken={props.onRequestHandoffToken}
                   onLogSleepHours={props.onLogSleepHours}
                   onToggleHydration={props.onToggleHydration}
                   onUpdatePyramid={props.onUpdatePyramid}
@@ -1199,5 +1204,58 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
       </AnimatePresence>
     </div>
     </LayoutGroup>
+  );
+};
+
+interface ActiveCovenantBannerProps {
+  endsAt: string;
+  onOpenShield: () => void;
+  onCompleteCovenant: () => void;
+}
+
+const ActiveCovenantBanner: React.FC<ActiveCovenantBannerProps> = ({
+  endsAt,
+  onOpenShield,
+  onCompleteCovenant,
+}) => {
+  const [remainingMs, setRemainingMs] = useState<number>(() =>
+    Math.max(0, new Date(endsAt).getTime() - Date.now())
+  );
+
+  useEffect(() => {
+    const update = () => {
+      setRemainingMs(Math.max(0, new Date(endsAt).getTime() - Date.now()));
+    };
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [endsAt]);
+
+  return (
+    <div className="mb-3 rounded-2xl bg-[#0F766E]/25 border border-[#2DD4BF]/35 px-3.5 py-2 flex items-center justify-between gap-2">
+      <button
+        type="button"
+        onClick={onOpenShield}
+        className="flex items-center gap-2 text-xs text-[#F8FAFC] min-w-0 min-h-[36px]"
+      >
+        <Shield className="h-3.5 w-3.5 text-[#2DD4BF] shrink-0" aria-hidden="true" />
+        <span className="truncate">
+          {remainingMs === 0 ? 'اكتمل تحدي الـ 15 دقيقة!' : 'تحدي 15 دقيقة بدون تشتت نشط'}
+        </span>
+      </button>
+      {remainingMs === 0 ? (
+        <button
+          type="button"
+          onClick={onCompleteCovenant}
+          className="min-h-[36px] px-3 py-1 rounded-xl bg-[#E5B869] text-[#0B0F14] text-[11px] font-semibold shrink-0"
+        >
+          استلام +50
+        </button>
+      ) : (
+        <span className="text-xs font-semibold text-[#2DD4BF] tabular-nums dir-ltr shrink-0">
+          {formatCountdownDuration(remainingMs)}
+        </span>
+      )}
+    </div>
   );
 };
