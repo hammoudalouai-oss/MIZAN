@@ -1,3 +1,10 @@
+import type {
+  BackupDeloadRecordV3,
+  BackupSetDetailV3,
+  ExerciseV2,
+  TrainingProgramPlan,
+} from '../shared/training';
+
 export type LifeDomain =
   | 'system'
   | 'spirit'
@@ -261,10 +268,12 @@ export type WorkoutSplitId =
 export type WorkoutRating = 'full' | 'light' | 'active_rest';
 
 export interface ExerciseSetEntry {
+  exerciseId?: string;
   name: string;
   sets: number;
   reps: number;
   weightKg: number;
+  setDetails?: BackupSetDetailV3[];
 }
 
 export interface WorkoutLog {
@@ -275,6 +284,8 @@ export interface WorkoutLog {
   steps?: number;
   cardioMinutes?: number;
   exercises?: ExerciseSetEntry[];
+  durationSec?: number;
+  rpeAvg?: number;
   source: 'manual' | 'csv';
   pointsAwarded: number;
   createdAt: string;
@@ -307,6 +318,15 @@ export interface BodyState {
   nutritionLogs?: DailyNutritionEntry[];
   unlockedGearIds: string[];
   lastGearCelebrateAt: string | null;
+  deloadHistory?: BackupDeloadRecordV3[];
+  deloadDismissedUntil?: string | null;
+  customExercises?: ExerciseV2[];
+  aiProgramConsent?: boolean;
+  activeProgram?: TrainingProgramPlan | null;
+  lastFullSyncMeta?: {
+    at: string;
+    summary: string;
+  } | null;
 }
 
 // ==========================================

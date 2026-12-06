@@ -6,6 +6,7 @@ export interface CoreSet {
   id: string;
   weightKg: number;
   reps: number;
+  rpe?: number;
   type: AzmSetType;
   done: boolean;
 }
@@ -22,17 +23,29 @@ export interface CoreExerciseBlock {
   sets: CoreSet[];
 }
 
+export interface CoreSetDetail {
+  weightKg: number;
+  reps: number;
+  rpe?: number;
+  type: AzmSetType;
+  done: boolean;
+  notes?: string;
+}
+
 export interface CoreWorkoutRecord {
   id: string;
   createdAt: string;
   muscles: AzmMuscleId[];
   exercises: Array<{
+    exerciseId?: string;
     name: string;
     sets: number;
     reps: number;
     weightKg: number;
+    setDetails?: CoreSetDetail[];
   }>;
   totalVolumeKg: number;
+  durationSec?: number;
 }
 
 export const AZM_HANDOFF_LINK_MAX_BYTES = 8 * 1024;
@@ -128,12 +141,14 @@ export function buildCompletedWorkout(
   now: Date = new Date()
 ): CoreWorkoutRecord | null {
   const validExercises: Array<{
+    exerciseId: string;
     muscle: AzmMuscleId;
     name: string;
     sets: number;
     reps: number;
     weightKg: number;
     volume: number;
+    setDetails: CoreSetDetail[];
   }> = [];
 
   for (const b of blocks) {
@@ -150,12 +165,21 @@ export function buildCompletedWorkout(
     );
 
     validExercises.push({
+      exerciseId: b.exercise.id,
       muscle: b.exercise.muscle,
       name: b.exercise.nameEn,
       sets: doneSets.length,
       reps: avgReps,
       weightKg: Math.round(maxWeight * 100) / 100,
       volume,
+      setDetails: doneSets.map((s) => ({
+        weightKg: s.weightKg,
+        reps: s.reps,
+        rpe: typeof s.rpe === 'number' ? s.rpe : undefined,
+        type: s.type,
+        done: true,
+        notes: b.note?.trim() || undefined,
+      })),
     });
   }
 
@@ -167,11 +191,13 @@ export function buildCompletedWorkout(
     id: `azm_wrk_${now.getTime()}`,
     createdAt: now.toISOString(),
     muscles: Array.from(new Set(validExercises.map((e) => e.muscle))),
-    exercises: validExercises.map(({ name, sets, reps, weightKg }) => ({
+    exercises: validExercises.map(({ exerciseId, name, sets, reps, weightKg, setDetails }) => ({
+      exerciseId,
       name,
       sets,
       reps,
       weightKg,
+      setDetails,
     })),
     totalVolumeKg: Math.round(validExercises.reduce((sum, e) => sum + e.volume, 0)),
   };
@@ -207,7 +233,12 @@ export function encodeVerifiedHandoffV2(
         muscles: workout.muscles.length > 0 ? workout.muscles : (['chest'] as AzmMuscleId[]),
         rating: 'full' as const,
         source: 'csv' as const,
-        exercises: workout.exercises.slice(0, 30),
+        exercises: workout.exercises.slice(0, 30).map((ex) => ({
+          name: ex.name,
+          sets: ex.sets,
+          reps: ex.reps,
+          weightKg: ex.weightKg,
+        })),
         pointsAwarded: 0,
       },
     ],

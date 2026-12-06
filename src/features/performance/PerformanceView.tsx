@@ -24,6 +24,7 @@ import {
   InsightsView,
   type WeeklyReflectionPayload,
 } from './InsightsView';
+import type { MizanAzmBackupV3, TrainingProgramPlan } from '../../shared/training';
 
 export type PerformanceSegmentId = 'body' | 'focus' | 'insights';
 
@@ -56,6 +57,13 @@ interface PerformanceViewProps {
   }) => void;
   onImportWorkouts: (workouts: WorkoutLog[]) => void;
   onRequestHandoffToken?: (rawToken: string) => { ok: boolean; message: string };
+  onMergeBackupV3?: (
+    backup: MizanAzmBackupV3
+  ) => { workoutsAdded: number; setsAdded: number; customAdded: number };
+  onAcceptDeload?: (reasons: string[]) => void;
+  onDismissDeload?: () => void;
+  onToggleAiProgramConsent?: (consent: boolean) => void;
+  onSaveActiveProgram?: (plan: TrainingProgramPlan | null) => void;
   onLogSleepHours: (hours: number) => void;
   onToggleHydration: () => void;
   onUpdatePyramid: (pyramid: GoalPyramid) => void;
@@ -172,9 +180,15 @@ export const PerformanceView: React.FC<PerformanceViewProps> = (props) => {
       {segment === 'body' && (
         <BodyLabView
           body={props.body}
+          dailyClarityScore={props.dailyClarityScore}
           onLogWorkout={props.onLogWorkout}
           onImportWorkouts={props.onImportWorkouts}
           onRequestHandoffToken={props.onRequestHandoffToken}
+          onMergeBackupV3={props.onMergeBackupV3}
+          onAcceptDeload={props.onAcceptDeload}
+          onDismissDeload={props.onDismissDeload}
+          onToggleAiProgramConsent={props.onToggleAiProgramConsent}
+          onSaveActiveProgram={props.onSaveActiveProgram}
           onLogSleepHours={props.onLogSleepHours}
           onToggleHydration={props.onToggleHydration}
         />

@@ -82,6 +82,7 @@ import type { MoreSegmentId } from '../more/MoreView';
 import type { PerformanceSegmentId } from '../performance/PerformanceView';
 import { WaveBreakerOverlay } from '../shield/WaveBreakerOverlay';
 import type { MizanAiAction } from '../../services/aiCommandEngine';
+import type { MizanAzmBackupV3, TrainingProgramPlan } from '../../shared/training';
 import { BottomNav } from './BottomNav';
 import { TodayView } from './TodayView';
 
@@ -148,6 +149,13 @@ interface DashboardShellProps {
   }) => void;
   onImportWorkouts: (workouts: WorkoutLog[]) => void;
   onRequestHandoffToken?: (rawToken: string) => { ok: boolean; message: string };
+  onMergeBackupV3?: (
+    backup: MizanAzmBackupV3
+  ) => { workoutsAdded: number; setsAdded: number; customAdded: number };
+  onAcceptDeload?: (reasons: string[]) => void;
+  onDismissDeload?: () => void;
+  onToggleAiProgramConsent?: (consent: boolean) => void;
+  onSaveActiveProgram?: (plan: TrainingProgramPlan | null) => void;
   onLogSleepHours: (hours: number) => void;
   onToggleHydration: () => void;
   // V2 Module 2: Focus GPS
@@ -998,6 +1006,11 @@ export const DashboardShell: React.FC<DashboardShellProps> = (props) => {
                   onLogWorkout={props.onLogWorkout}
                   onImportWorkouts={props.onImportWorkouts}
                   onRequestHandoffToken={props.onRequestHandoffToken}
+                  onMergeBackupV3={props.onMergeBackupV3}
+                  onAcceptDeload={props.onAcceptDeload}
+                  onDismissDeload={props.onDismissDeload}
+                  onToggleAiProgramConsent={props.onToggleAiProgramConsent}
+                  onSaveActiveProgram={props.onSaveActiveProgram}
                   onLogSleepHours={props.onLogSleepHours}
                   onToggleHydration={props.onToggleHydration}
                   onUpdatePyramid={props.onUpdatePyramid}

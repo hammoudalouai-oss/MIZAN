@@ -109,6 +109,12 @@ import {
   type EcosystemEventV2,
   type HandoffParseResult,
 } from './ecosystem/mizanBridge';
+import {
+  mergeBackupV3,
+  type BackupWorkoutV3,
+  type MizanAzmBackupV3,
+  type TrainingProgramPlan,
+} from './shared/training';
 
 export default function App() {
   const [mizanState, setMizanState] = useState<MizanState | null>(() =>
@@ -1095,6 +1101,163 @@ export default function App() {
         },
         lifeEvents: [...prev.lifeEvents, csvEvent],
         updatedAt: now,
+      };
+    });
+  }, []);
+
+  const handleMergeBackupV3 = useCallback(
+    (
+      backup: MizanAzmBackupV3
+    ): { workoutsAdded: number; setsAdded: number; customAdded: number } => {
+      const existing = mizanStateRef.current;
+      const toBackupWorkout = (w: WorkoutLog): BackupWorkoutV3 => ({
+        id: w.id,
+        createdAt: w.createdAt,
+        muscles: w.muscles,
+        exercises: (w.exercises ?? []).map((ex) => ({
+          exerciseId: ex.exerciseId,
+          name: ex.name,
+          sets: ex.sets,
+          reps: ex.reps,
+          weightKg: ex.weightKg,
+          setDetails: ex.setDetails,
+        })),
+        totalVolumeKg: (w.exercises ?? []).reduce(
+          (sum, ex) => sum + Math.max(0, ex.sets) * Math.max(0, ex.reps) * Math.max(0, ex.weightKg),
+          0
+        ),
+        durationSec: w.durationSec,
+        rpeAvg: w.rpeAvg,
+      });
+
+      const currentStore = {
+        workouts: (existing?.body.workouts ?? []).map(toBackupWorkout),
+        customExercises: existing?.body.customExercises ?? [],
+        routines: [],
+        measurements: [],
+        prHistory: [],
+        deloadHistory: existing?.body.deloadHistory ?? [],
+      };
+      const mergedRes = mergeBackupV3(currentStore, backup);
+      const existingById = new Map((existing?.body.workouts ?? []).map((w) => [w.id, w]));
+
+      const rebuiltWorkouts: WorkoutLog[] = sortWorkoutsSafely(
+        mergedRes.merged.workouts.map((bw) => {
+          const prevW = existingById.get(bw.id);
+          if (prevW) return prevW;
+          return {
+            id: bw.id,
+            split: 'custom',
+            muscles: bw.muscles.length > 0 ? bw.muscles : ['chest'],
+            rating: 'full',
+            exercises: bw.exercises.map((ex) => ({
+              exerciseId: ex.exerciseId,
+              name: ex.name,
+              sets: ex.sets,
+              reps: ex.reps,
+              weightKg: ex.weightKg,
+              setDetails: ex.setDetails,
+            })),
+            durationSec: bw.durationSec,
+            rpeAvg: bw.rpeAvg,
+            source: 'csv',
+            pointsAwarded: 0, // Full backup restore merges history without duplicating reward points
+            createdAt: bw.createdAt,
+          };
+        })
+      );
+
+      setMizanState((prev) => {
+        if (!prev) return prev;
+        const now = new Date().toISOString();
+        return {
+          ...prev,
+          body: {
+            ...prev.body,
+            workouts: rebuiltWorkouts,
+            customExercises: mergedRes.merged.customExercises,
+            deloadHistory: mergedRes.merged.deloadHistory,
+            lastFullSyncMeta: {
+              at: now,
+              summary: `تم دمج ${mergedRes.addedCounts.workouts} جلسة (${mergedRes.addedCounts.sets} مجموعة)`,
+            },
+          },
+          updatedAt: now,
+        };
+      });
+
+      hapticsService.success();
+      return {
+        workoutsAdded: mergedRes.addedCounts.workouts,
+        setsAdded: mergedRes.addedCounts.sets,
+        customAdded: mergedRes.addedCounts.customExercises,
+      };
+    },
+    []
+  );
+
+  const handleAcceptDeload = useCallback((reasons: string[]) => {
+    setMizanState((prev) => {
+      if (!prev) return prev;
+      const now = Date.now();
+      const rec = {
+        id: createEventId('deload'),
+        appliedAt: new Date(now).toISOString(),
+        endsAt: new Date(now + 7 * 24 * 3600_000).toISOString(),
+        reasons,
+      };
+      return {
+        ...prev,
+        body: {
+          ...prev.body,
+          deloadHistory: [rec, ...(prev.body.deloadHistory ?? [])].slice(0, 20),
+          deloadDismissedUntil: null,
+        },
+        updatedAt: new Date(now).toISOString(),
+      };
+    });
+    hapticsService.success();
+  }, []);
+
+  const handleDismissDeload = useCallback(() => {
+    setMizanState((prev) => {
+      if (!prev) return prev;
+      const until = new Date(Date.now() + 7 * 24 * 3600_000).toISOString();
+      return {
+        ...prev,
+        body: {
+          ...prev.body,
+          deloadDismissedUntil: until,
+        },
+        updatedAt: new Date().toISOString(),
+      };
+    });
+  }, []);
+
+  const handleToggleAiProgramConsent = useCallback((consent: boolean) => {
+    setMizanState((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        body: {
+          ...prev.body,
+          aiProgramConsent: consent,
+        },
+        updatedAt: new Date().toISOString(),
+      };
+    });
+  }, []);
+
+  const handleSaveActiveProgram = useCallback((plan: TrainingProgramPlan | null) => {
+    setMizanState((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        body: {
+          ...prev.body,
+          activeProgram: plan,
+        },
+        updatedAt: new Date().toISOString(),
       };
     });
   }, []);
@@ -3505,6 +3668,11 @@ export default function App() {
             onLogToolEvent={handleLogToolEvent}
             onImportBackupState={handleImportBackupState}
             onRequestHandoffToken={handleRequestHandoffToken}
+            onMergeBackupV3={handleMergeBackupV3}
+            onAcceptDeload={handleAcceptDeload}
+            onDismissDeload={handleDismissDeload}
+            onToggleAiProgramConsent={handleToggleAiProgramConsent}
+            onSaveActiveProgram={handleSaveActiveProgram}
           />
         )}
         </Suspense>

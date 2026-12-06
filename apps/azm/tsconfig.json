@@ -6,7 +6,11 @@
     "jsx": "react-jsx",
     "strict": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    "paths": {
+      "@mizan/training": ["./../../src/shared/training/index.ts"],
+      "@mizan/training/*": ["./../../src/shared/training/*"]
+    }
   },
-  "include": ["src"]
+  "include": ["src", "../../src/shared/training"]
 }

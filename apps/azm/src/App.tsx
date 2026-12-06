@@ -25,7 +25,24 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { FilamentAnatomy3D } from './components/filament/FilamentAnatomy3D';
+import {
+  ALL_MUSCLE_IDS,
+  MUSCLE_META_MAP,
+  RECOVERY_COLORS,
+  RPE_VALUES,
+  buildBackupV3,
+  computeBestE1RMFromSets,
+  estimate1RM,
+  mergeBackupV3,
+  parseAndValidateBackupV3,
+  suggestNextTarget,
+  type BackupV3Preview,
+  type MizanAzmBackupV3,
+  type MuscleId,
+  type TrainingSetInput,
+} from '@mizan/training';
+import { ThreeAnatomy3D } from '../../../src/shared/training/three/ThreeAnatomy3D';
+import { AzmBodyMapSvg } from './components/AzmBodyMapSvg';
 import { Exercise3DAnimation } from './components/Exercise3DAnimation';
 import { WorkoutShareCard, buildTelegramWorkoutText } from './components/WorkoutShareCard';
 import {
@@ -37,9 +54,8 @@ import {
   estimateOneRepMax,
   getExerciseMotionType,
   getLastExerciseSnapshot,
-  getSecondaryMuscles,
   parseAzmCsvImport,
-  suggestProgressiveTarget,
+  toExerciseV2,
   type AzmBodyMeasurement,
   type AzmExerciseDef,
   type AzmRoutineTemplate,
@@ -72,11 +88,21 @@ interface ActiveDraftSnapshot {
   activeBlocks: ActiveExerciseBlock[];
 }
 
+interface DeloadRecord {
+  id: string;
+  appliedAt: string;
+  endsAt: string;
+  reasons: string[];
+}
+
 const STORAGE_KEY = 'mizan:azm:v1:workouts';
 const CUSTOM_EXERCISES_KEY = 'mizan:azm:v1:custom_exercises';
 const MEASUREMENTS_KEY = 'mizan:azm:v1:measurements';
 const UNIT_KEY = 'mizan:azm:v1:unit';
 const ACTIVE_DRAFT_KEY = 'mizan:azm:v1:active_draft';
+const DELOAD_HISTORY_KEY = 'mizan:azm:v1:deload_history';
+const DELOAD_DISMISSED_KEY = 'mizan:azm:v1:deload_dismissed_until';
+const LAST_SYNC_KEY = 'mizan:azm:v1:last_sync';
 const MIZAN_WEB_ORIGIN_KEY = 'mizan:azm:v1:mizan_origin';
 const DEFAULT_MIZAN_ORIGIN = 'https://mizan.run.app';
 
@@ -165,8 +191,22 @@ export default function App() {
   const [active3DBlockId, setActive3DBlockId] = useState<string | null>(null);
   const [zeroSetsPromptOpen, setZeroSetsPromptOpen] = useState(false);
   const [smartSaveOpen, setSmartSaveOpen] = useState(false);
-  const [anatomyForce2D, setAnatomyForce2D] = useState(false);
   const [analyticsMetric, setAnalyticsMetric] = useState<'volume' | 'sets'>('volume');
+  const [postWorkoutVolumeOpen, setPostWorkoutVolumeOpen] = useState(false);
+  const [customGlbUrl, setCustomGlbUrl] = useState<string | undefined>(undefined);
+  const glbFileRef = useRef<HTMLInputElement | null>(null);
+  const [pendingBackupV3, setPendingBackupV3] = useState<{
+    backup: MizanAzmBackupV3;
+    preview: BackupV3Preview;
+  } | null>(null);
+  const [lastSyncInfo, setLastSyncInfo] = useState<{ at: string; summary: string } | null>(() => {
+    try {
+      const raw = window.localStorage.getItem(LAST_SYNC_KEY);
+      return raw ? (JSON.parse(raw) as { at: string; summary: string }) : null;
+    } catch {
+      return null;
+    }
+  });
 
   const [unit, setUnit] = useState<AzmUnit>(() => {
     try {
@@ -278,7 +318,83 @@ export default function App() {
     }
   });
 
-  const analytics = useMemo(() => computeAzmAnalytics(history), [history]);
+  const [deloadHistory, setDeloadHistory] = useState<DeloadRecord[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(DELOAD_HISTORY_KEY);
+      return raw ? (JSON.parse(raw) as DeloadRecord[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [deloadDismissedUntil, setDeloadDismissedUntil] = useState<number>(() => {
+    try {
+      return Number(window.localStorage.getItem(DELOAD_DISMISSED_KEY) || 0);
+    } catch {
+      return 0;
+    }
+  });
+
+  const activeDeload = useMemo(() => {
+    const now = Date.now();
+    return deloadHistory.find((d) => Date.parse(d.endsAt) > now) ?? null;
+  }, [deloadHistory]);
+
+  const analytics = useMemo(
+    () =>
+      computeAzmAnalytics(history, Date.now(), {
+        customExercises,
+        lastDeloadAtMs: deloadHistory[0] ? Date.parse(deloadHistory[0].appliedAt) : null,
+      }),
+    [history, customExercises, deloadHistory]
+  );
+
+  const showDeloadBanner =
+    analytics.deload.recommend && !activeDeload && Date.now() > deloadDismissedUntil;
+
+  const acceptDeloadPlan = () => {
+    const now = Date.now();
+    const rec: DeloadRecord = {
+      id: `deload_${now}`,
+      appliedAt: new Date(now).toISOString(),
+      endsAt: new Date(now + 7 * 24 * 3600_000).toISOString(),
+      reasons: analytics.deload.reasons,
+    };
+    const next = [rec, ...deloadHistory].slice(0, 20);
+    setDeloadHistory(next);
+    try {
+      window.localStorage.setItem(DELOAD_HISTORY_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    // Scale currently open active blocks cleanly to 50% volume, 90% load, RPE 7
+    if (workoutActive && activeBlocks.length > 0) {
+      setActiveBlocks((prev) =>
+        prev.map((block) => {
+          const keepCount = Math.max(1, Math.ceil(block.sets.length * 0.5));
+          return {
+            ...block,
+            sets: block.sets.slice(0, keepCount).map((s) => ({
+              ...s,
+              weightKg: Math.round((s.weightKg * 0.9) / 2.5) * 2.5,
+              rpe: 7,
+            })),
+          };
+        })
+      );
+    }
+    setSyncNotice('تم تفعيل أسبوع التخفيف (50% حجم · 90% وزن · حد RPE 7).');
+  };
+
+  const dismissDeloadForWeek = () => {
+    const until = Date.now() + 7 * 24 * 3600_000;
+    setDeloadDismissedUntil(until);
+    try {
+      window.localStorage.setItem(DELOAD_DISMISSED_KEY, String(until));
+    } catch {
+      // ignore
+    }
+  };
 
   const strengthMasteryTier =
     analytics.totalWorkouts >= 25
@@ -641,6 +757,7 @@ export default function App() {
     setEnableCustomScheme(false);
     setCopiedState(null);
     setSyncNotice('تم حفظ التمرين في سجل عَزْم.');
+    setPostWorkoutVolumeOpen(true);
     setSyncSheetWorkout(workout);
   };
 
@@ -680,20 +797,52 @@ export default function App() {
   };
 
   const handleExportJsonBackup = () => {
-    const backup = {
-      app: 'mizan-azm',
-      exportedAt: new Date().toISOString(),
-      history,
-      customExercises,
+    const backup = buildBackupV3({
+      sourceApp: 'azm',
+      unit,
+      workouts: history.map((w) => ({
+        id: w.id,
+        createdAt: w.createdAt,
+        muscles: w.muscles,
+        totalVolumeKg: w.totalVolumeKg,
+        durationSec: w.durationSec,
+        exercises: w.exercises.map((ex) => ({
+          exerciseId: ex.exerciseId,
+          name: ex.name,
+          sets: ex.sets,
+          reps: ex.reps,
+          weightKg: ex.weightKg,
+          setDetails: ex.setDetails,
+        })),
+      })),
+      customExercises: customExercises.map((c) => toExerciseV2(c, customExercises)),
+      routines: AZM_ROUTINE_TEMPLATES,
       measurements,
-    };
+      prHistory: analytics.personalRecords.map((p) => ({
+        exerciseName: p.exerciseName,
+        bestWeightKg: p.bestWeightKg,
+        bestE1RMKg: p.best1RM,
+      })),
+      deloadHistory,
+      preferences: { unit },
+    });
     const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `azm-backup-${localDateKey()}.json`;
+    a.download = `azm-backup-v3-${localDateKey()}.json`;
     a.click();
     URL.revokeObjectURL(url);
+    const meta = {
+      at: new Date().toISOString(),
+      summary: `تصدير v3: ${history.length} جلسات`,
+    };
+    setLastSyncInfo(meta);
+    try {
+      window.localStorage.setItem(LAST_SYNC_KEY, JSON.stringify(meta));
+    } catch {
+      // ignore
+    }
   };
 
   const handleImportJsonBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -701,8 +850,15 @@ export default function App() {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
+      const text = String(reader.result || '');
+      const v3Check = parseAndValidateBackupV3(text);
+      if (v3Check.ok) {
+        setPendingBackupV3({ backup: v3Check.backup, preview: v3Check.preview });
+        return;
+      }
+      // Graceful legacy v1 fallback if old backup uploaded
       try {
-        const parsed = JSON.parse(String(reader.result)) as {
+        const parsed = JSON.parse(text) as {
           history?: AzmWorkoutRecord[];
           customExercises?: AzmExerciseDef[];
           measurements?: AzmBodyMeasurement[];
@@ -710,22 +866,88 @@ export default function App() {
         if (Array.isArray(parsed.history)) {
           setHistory(parsed.history);
           window.localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed.history));
+          setSyncNotice('تم استرجاع النسخة الكلاسيكية بنجاح.');
+        } else {
+          setSyncNotice(v3Check.errorAr);
         }
-        if (Array.isArray(parsed.customExercises)) {
-          setCustomExercises(parsed.customExercises);
-          window.localStorage.setItem(CUSTOM_EXERCISES_KEY, JSON.stringify(parsed.customExercises));
-        }
-        if (Array.isArray(parsed.measurements)) {
-          setMeasurements(parsed.measurements);
-          window.localStorage.setItem(MEASUREMENTS_KEY, JSON.stringify(parsed.measurements));
-        }
-        setSyncNotice('تم استرجاع النسخة الاحتياطية بنجاح.');
       } catch {
-        setSyncNotice('ملف النسخة الاحتياطية غير صالح.');
+        setSyncNotice(v3Check.errorAr);
       }
     };
     reader.readAsText(file);
     e.target.value = '';
+  };
+
+  const confirmMergeBackupV3 = () => {
+    if (!pendingBackupV3) return;
+    const res = mergeBackupV3(
+      {
+        workouts: history,
+        customExercises: customExercises.map((c) => toExerciseV2(c, customExercises)),
+        routines: AZM_ROUTINE_TEMPLATES,
+        measurements,
+        prHistory: [],
+        deloadHistory,
+      },
+      pendingBackupV3.backup
+    );
+
+    const nextHistory: AzmWorkoutRecord[] = res.merged.workouts.map((w) => ({
+      id: w.id,
+      createdAt: w.createdAt,
+      muscles: w.muscles,
+      exercises: w.exercises,
+      totalVolumeKg: w.totalVolumeKg,
+      durationSec: w.durationSec,
+    }));
+    const nextDeloads: DeloadRecord[] = res.merged.deloadHistory;
+    const nextMeas: AzmBodyMeasurement[] = res.merged.measurements;
+    const nextCustom: AzmExerciseDef[] = res.merged.customExercises
+      .filter((c) => c.isCustom || !AZM_EXERCISE_LIBRARY.some((base) => base.id === c.id))
+      .map((v2) => ({
+        id: v2.id,
+        nameAr: v2.nameAr,
+        nameEn: v2.nameEn,
+        muscle: 'chest',
+        equipment: 'بار',
+        isCustom: true,
+        v2,
+      }));
+
+    setHistory(nextHistory);
+    setDeloadHistory(nextDeloads);
+    setMeasurements(nextMeas);
+    if (nextCustom.length > customExercises.length) {
+      setCustomExercises(nextCustom);
+      try {
+        window.localStorage.setItem(CUSTOM_EXERCISES_KEY, JSON.stringify(nextCustom));
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextHistory));
+      window.localStorage.setItem(DELOAD_HISTORY_KEY, JSON.stringify(nextDeloads));
+      window.localStorage.setItem(MEASUREMENTS_KEY, JSON.stringify(nextMeas));
+    } catch {
+      // ignore
+    }
+    const meta = {
+      at: new Date().toISOString(),
+      summary: `دمج v3: +${res.addedCounts.workouts} جلسة (+${res.addedCounts.sets} جولة)`,
+    };
+    setLastSyncInfo(meta);
+    try {
+      window.localStorage.setItem(LAST_SYNC_KEY, JSON.stringify(meta));
+    } catch {
+      // ignore
+    }
+    setSyncNotice(
+      res.addedCounts.workouts > 0
+        ? `تم دمج ${res.addedCounts.workouts} جلسة (${res.addedCounts.sets} جولة) دون تكرار.`
+        : 'جميع الجلسات موجودة مسبقاً — لا توجد مكررات.'
+    );
+    setPendingBackupV3(null);
   };
 
   const syncBundle = useMemo(
@@ -817,6 +1039,102 @@ export default function App() {
                 {/* TAB 1: Lyfta-Inspired Mobile Workout Hub / Active Session */}
                 {tab === 'log' && (
                   <main className="space-y-5">
+                    {/* Deload Detection Banner (calm amber tone, 1-week plan, 7-day dismiss) */}
+                    {showDeloadBanner && (
+                      <section className="rounded-3xl border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-4 space-y-3">
+                        <div className="space-y-1">
+                          <p className="text-xs font-bold text-[#E5B869]">
+                            توصية ذكية: أسبوع تخفيف (Deload)
+                          </p>
+                          <ul className="space-y-1 text-[11px] text-[#CBD5E1] list-disc ps-4">
+                            {analytics.deload.reasons.map((r) => (
+                              <li key={r}>{r}</li>
+                            ))}
+                          </ul>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={acceptDeloadPlan}
+                            className="flex-1 min-h-[44px] px-3 rounded-xl bg-[#E5B869] text-[#0B0F14] text-xs font-bold"
+                          >
+                            تطبيق خطة تخفيف (أسبوع واحد)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={dismissDeloadForWeek}
+                            className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] text-xs text-[#94A3B8]"
+                          >
+                            تجاهل لـ 7 أيام
+                          </button>
+                        </div>
+                      </section>
+                    )}
+
+                    {activeDeload && (
+                      <div className="rounded-2xl border border-[#2DD4BF]/35 bg-[#2DD4BF]/10 px-4 py-2.5 text-xs text-[#2DD4BF] flex items-center justify-between gap-2">
+                        <span>وضع التخفيف مفعّل (50% حجم · 90% وزن · RPE 7 كحد أقصى)</span>
+                      </div>
+                    )}
+
+                    {/* Post-Workout Weekly Volume Horizontal Bars */}
+                    {postWorkoutVolumeOpen && (
+                      <section className="mizan-card rounded-3xl p-4 space-y-3 border border-[#2DD4BF]/35">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-xs font-bold text-[#2DD4BF]">
+                            الحجم الأسبوعي الفعلي للعضلات بعد الحصة
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => setPostWorkoutVolumeOpen(false)}
+                            className="min-h-[36px] px-2.5 rounded-xl bg-white/[0.06] text-[11px] text-[#CBD5E1]"
+                          >
+                            إخفاء
+                          </button>
+                        </div>
+                        <div className="space-y-2">
+                          {ALL_MUSCLE_IDS.filter(
+                            (m) => analytics.weeklyVolume28[m].effectiveSets > 0
+                          )
+                            .sort(
+                              (a, b) =>
+                                analytics.weeklyVolume28[b].effectiveSets -
+                                analytics.weeklyVolume28[a].effectiveSets
+                            )
+                            .slice(0, 8)
+                            .map((m) => {
+                              const item = analytics.weeklyVolume28[m];
+                              const pct = Math.min(
+                                100,
+                                Math.round((item.effectiveSets / item.meta.weeklyCeilingSets) * 100)
+                              );
+                              return (
+                                <div key={m} className="space-y-1 text-[11px] tabular-nums">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-[#F8FAFC]">{item.meta.nameAr}</span>
+                                    <span className="text-[#E5B869]">
+                                      {item.effectiveSets} / {item.meta.weeklyOptimalSets} جولة
+                                    </span>
+                                  </div>
+                                  <div className="h-2 w-full rounded-full bg-white/[0.06] overflow-hidden">
+                                    <div
+                                      style={{
+                                        width: `${pct}%`,
+                                        backgroundColor:
+                                          item.status === 'high'
+                                            ? RECOVERY_COLORS.fatigued
+                                            : RECOVERY_COLORS.ready,
+                                      }}
+                                      className="h-full rounded-full"
+                                    />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                        </div>
+                      </section>
+                    )}
+
                     {!workoutActive ? (
                       <>
                         {/* Lyfta-Style Start Empty Workout Hero */}
@@ -1039,13 +1357,25 @@ export default function App() {
 
                         {/* Mobile-Native Exercise Cards */}
                         {activeBlocks.map((block) => {
-                          const best1RMKg = Math.max(
-                            ...block.sets
-                              .filter((s) => s.done)
-                              .map((s) => estimateOneRepMax(s.weightKg, s.reps)),
-                            ...block.sets.map((s) => estimateOneRepMax(s.weightKg, s.reps)),
+                          const exV2 = toExerciseV2(block.exercise, customExercises);
+                          const setsForE1rm: TrainingSetInput[] = block.sets.map((s) => ({
+                            weightKg: s.weightKg,
+                            reps: s.reps,
+                            rpe: s.rpe,
+                            type: s.type,
+                            done: s.done,
+                          }));
+                          const doneSets = setsForE1rm.filter((s) => s.done);
+                          const e1rmStats = computeBestE1RMFromSets(
+                            doneSets.length > 0 ? doneSets : setsForE1rm
+                          );
+                          const fallbackMaxE1rm = Math.max(
+                            ...block.sets.map((s) => estimate1RM(s.weightKg, s.reps, s.rpe).e1rmKg),
                             0
                           );
+                          const best1RMKg =
+                            e1rmStats.bestE1RMKg > 0 ? e1rmStats.bestE1RMKg : fallbackMaxE1rm;
+
                           const prevPr = analytics.personalRecords.find(
                             (pr) =>
                               pr.exerciseName.toLowerCase() === block.exercise.nameEn.toLowerCase()
@@ -1053,17 +1383,41 @@ export default function App() {
                           const isNewPR = prevPr
                             ? best1RMKg > prevPr.best1RM
                             : best1RMKg > 0 && history.length > 0;
-                          const prevSnapshot = getLastExerciseSnapshot(
-                            history,
-                            block.exercise.nameEn
+
+                          // Collect last session's actual sets for suggestNextTarget
+                          const lastSession = history.find((w) =>
+                            w.exercises.some(
+                              (e) =>
+                                e.exerciseId === block.exercise.id ||
+                                e.name.toLowerCase() === block.exercise.nameEn.toLowerCase()
+                            )
                           );
-                          const progression = prevSnapshot
-                            ? suggestProgressiveTarget(
-                                prevSnapshot.weightKg,
-                                prevSnapshot.reps,
-                                unit
-                              )
-                            : null;
+                          const lastMatchedEx = lastSession?.exercises.find(
+                            (e) =>
+                              e.exerciseId === block.exercise.id ||
+                              e.name.toLowerCase() === block.exercise.nameEn.toLowerCase()
+                          );
+                          const lastSetsInput: TrainingSetInput[] = lastMatchedEx
+                            ? lastMatchedEx.setDetails && lastMatchedEx.setDetails.length > 0
+                              ? lastMatchedEx.setDetails
+                              : Array.from({ length: Math.max(1, lastMatchedEx.sets) }, () => ({
+                                  weightKg: lastMatchedEx.weightKg,
+                                  reps: lastMatchedEx.reps,
+                                  type: 'working' as const,
+                                  done: true,
+                                }))
+                            : [];
+
+                          const overloadTarget =
+                            lastSetsInput.length > 0
+                              ? suggestNextTarget(
+                                  lastSetsInput,
+                                  exV2.repRange,
+                                  exV2.targetRpe,
+                                  exV2.incrementKg,
+                                  { deloadActive: Boolean(activeDeload) }
+                                )
+                              : null;
 
                           return (
                             <section
@@ -1094,7 +1448,7 @@ export default function App() {
                                       {kgToDisplay(best1RMKg, unit)} {unit}
                                     </span>
                                   </p>
-                                  {prevSnapshot && progression && (
+                                  {overloadTarget && (
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -1102,15 +1456,23 @@ export default function App() {
                                           block.sets.find((s) => !s.done) ?? block.sets[0];
                                         if (firstUndone) {
                                           updateSet(block.exercise.id, firstUndone.id, {
-                                            weightKg: progression.weightKg,
-                                            reps: progression.reps,
+                                            weightKg: overloadTarget.weightKg,
+                                            reps: overloadTarget.reps,
+                                            rpe: overloadTarget.targetRpe,
                                           });
                                         }
                                       }}
-                                      className="mt-1 min-h-[32px] rounded-lg bg-[#E5B869]/12 border border-[#E5B869]/30 px-2.5 py-1 text-[10px] text-[#E5B869] inline-flex items-center gap-1 tabular-nums"
+                                      className="mt-1 min-h-[36px] rounded-lg bg-[#E5B869]/12 border border-[#E5B869]/30 px-2.5 py-1 text-[10px] text-[#E5B869] inline-flex flex-wrap items-center gap-1 tabular-nums text-start"
                                     >
-                                      <Sparkles className="h-2.5 w-2.5" />
-                                      <span>المقترح: {progression.label}</span>
+                                      <Sparkles className="h-2.5 w-2.5 shrink-0" />
+                                      <span>
+                                        المرة السابقة ({overloadTarget.lastSummary}) ← اليوم:{' '}
+                                        {kgToDisplay(overloadTarget.weightKg, unit)} {unit} ×{' '}
+                                        {overloadTarget.reps} ·{' '}
+                                        <strong className="text-[#2DD4BF]">
+                                          {overloadTarget.reasonAr}
+                                        </strong>
+                                      </span>
                                     </button>
                                   )}
                                 </div>
@@ -1122,14 +1484,14 @@ export default function App() {
                                         cur === block.exercise.id ? null : block.exercise.id
                                       )
                                     }
-                                    aria-label="عرض تشريح التمرين"
+                                    aria-label="عرض تشريح التمرين 3D"
                                     className={`min-h-[44px] min-w-[44px] px-2 rounded-xl text-[10px] font-bold ${
                                       active3DBlockId === block.exercise.id
                                         ? 'bg-[#2DD4BF]/20 text-[#2DD4BF]'
                                         : 'bg-white/[0.05] text-[#94A3B8]'
                                     }`}
                                   >
-                                    {anatomyForce2D ? '2D' : '3D'}
+                                    3D
                                   </button>
                                   <button
                                     type="button"
@@ -1155,14 +1517,24 @@ export default function App() {
                               </div>
 
                               {active3DBlockId === block.exercise.id && (
-                                <FilamentAnatomy3D
-                                  mode="exercise"
-                                  motionType={getExerciseMotionType(block.exercise)}
-                                  primaryMuscles={[block.exercise.muscle]}
-                                  secondaryMuscles={getSecondaryMuscles(block.exercise)}
-                                  showBarbell={block.exercise.equipment === 'بار'}
-                                  heightClass="h-52"
-                                  force2D={anatomyForce2D}
+                                <ThreeAnatomy3D
+                                  mode="engagement"
+                                  exercise={exV2}
+                                  recoveryMap={analytics.recovery28}
+                                  glbUrl={customGlbUrl}
+                                  heightClassName="h-[280px]"
+                                  renderFallback2D={({ selectedMuscle, onSelectMuscle }) => (
+                                    <AzmBodyMapSvg
+                                      view="front"
+                                      selectedMuscle={
+                                        selectedMuscle
+                                          ? MUSCLE_META_MAP[selectedMuscle]?.group6 ?? block.exercise.muscle
+                                          : block.exercise.muscle
+                                      }
+                                      primaryMuscles={[block.exercise.muscle]}
+                                      onSelectMuscle={() => onSelectMuscle('pectoralis_major_sternal')}
+                                    />
+                                  )}
                                 />
                               )}
 
@@ -1285,12 +1657,31 @@ export default function App() {
                                         </button>
                                       </div>
 
+                                      {/* Optional RPE Picker (6..10 in 0.5 steps, 44px touch target) */}
+                                      <select
+                                        aria-label="مستوى الجهد RPE"
+                                        value={typeof s.rpe === 'number' ? String(s.rpe) : ''}
+                                        onChange={(e) =>
+                                          updateSet(block.exercise.id, s.id, {
+                                            rpe: e.target.value ? Number(e.target.value) : undefined,
+                                          })
+                                        }
+                                        className="min-h-[44px] w-[54px] rounded-xl bg-[#131A22] border border-white/[0.08] px-1 text-[11px] font-bold text-center text-[#E5B869] tabular-nums outline-none"
+                                      >
+                                        <option value="">RPE</option>
+                                        {RPE_VALUES.map((val) => (
+                                          <option key={val} value={val}>
+                                            {val}
+                                          </option>
+                                        ))}
+                                      </select>
+
                                       {/* Remove single set */}
                                       <button
                                         type="button"
                                         onClick={() => removeSet(block.exercise.id, s.id)}
                                         aria-label="حذف الجولة"
-                                        className="min-h-[44px] min-w-[34px] rounded-xl flex items-center justify-center text-[#64748B] hover:text-[#F59E0B]"
+                                        className="min-h-[44px] min-w-[30px] rounded-xl flex items-center justify-center text-[#64748B] hover:text-[#F59E0B]"
                                       >
                                         <Trash2 className="h-3.5 w-3.5" />
                                       </button>
@@ -1376,36 +1767,45 @@ export default function App() {
                   </main>
                 )}
 
-                {/* TAB 2: Exercises Library with Lyfta-Style Anatomy Stage */}
+                {/* TAB 2: Exercises Library with Real Three.js 3D Anatomy Stage */}
                 {tab === 'library' && (
                   <main className="space-y-4">
-                    <section className="mizan-card rounded-3xl p-5 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <h2 className="text-xs font-semibold text-[#F8FAFC]">
-                            خريطة الاستشفاء والعضلات
-                          </h2>
-                          <p className="text-[10px] text-[#94A3B8] mt-0.5">
-                            اختر عضلة لتصفية التمارين · تبديل سلس 3D / 2D
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setAnatomyForce2D((v) => !v)}
-                          className="min-h-[40px] px-3 rounded-xl bg-white/[0.06] border border-white/[0.1] text-[11px] font-semibold text-[#2DD4BF]"
-                        >
-                          {anatomyForce2D ? 'عرض 3D' : 'عرض 2D'}
-                        </button>
+                    <section className="mizan-card rounded-3xl p-4 space-y-3">
+                      <div>
+                        <h2 className="text-xs font-semibold text-[#F8FAFC]">
+                          خريطة التعافي والعضلات (28 عضلة)
+                        </h2>
+                        <p className="text-[10px] text-[#94A3B8] mt-0.5">
+                          اضغط على أي عضلة لتصفية التمارين أو عرض جاهزيتها
+                        </p>
                       </div>
-                      <FilamentAnatomy3D
+                      <ThreeAnatomy3D
                         mode="recovery"
-                        recoveryPercents={analytics.muscleRecoveryPercents}
-                        selectedMuscle={muscleFilter === 'all' ? null : muscleFilter}
-                        onSelectMuscle={(m) =>
-                          setMuscleFilter((cur) => (cur === m ? 'all' : m))
-                        }
-                        heightClass="h-56"
-                        force2D={anatomyForce2D}
+                        recoveryMap={analytics.recovery28}
+                        glbUrl={customGlbUrl}
+                        heightClassName="h-[300px]"
+                        onSelectMuscle={(mId) => {
+                          const g6 = MUSCLE_META_MAP[mId]?.group6;
+                          if (g6) setMuscleFilter((cur) => (cur === g6 ? 'all' : g6));
+                        }}
+                        renderFallback2D={({ selectedMuscle, onSelectMuscle }) => (
+                          <AzmBodyMapSvg
+                            view="front"
+                            selectedMuscle={
+                              selectedMuscle
+                                ? MUSCLE_META_MAP[selectedMuscle]?.group6 ?? muscleFilter
+                                : muscleFilter
+                            }
+                            recoveryPercents={analytics.muscleRecoveryPercents}
+                            onSelectMuscle={(g6) => {
+                              setMuscleFilter((cur) => (cur === g6 ? 'all' : g6));
+                              const match = ALL_MUSCLE_IDS.find(
+                                (id) => MUSCLE_META_MAP[id].group6 === g6
+                              );
+                              if (match) onSelectMuscle(match);
+                            }}
+                          />
+                        )}
                       />
                     </section>
 
@@ -1539,15 +1939,24 @@ export default function App() {
                             </div>
 
                             {isExpanded && (
-                              <div className="pt-3 border-t border-white/[0.06] space-y-3">
-                                <FilamentAnatomy3D
-                                  mode="exercise"
-                                  motionType={motionType}
-                                  primaryMuscles={[ex.muscle]}
-                                  secondaryMuscles={getSecondaryMuscles(ex)}
-                                  showBarbell={ex.equipment === 'بار'}
-                                  heightClass="h-56"
-                                  force2D={anatomyForce2D}
+                              <div
+                                className="pt-3 border-t border-white/[0.06] space-y-3"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <ThreeAnatomy3D
+                                  mode="engagement"
+                                  exercise={toExerciseV2(ex, customExercises)}
+                                  recoveryMap={analytics.recovery28}
+                                  glbUrl={customGlbUrl}
+                                  heightClassName="h-[290px]"
+                                  renderFallback2D={({ onSelectMuscle }) => (
+                                    <AzmBodyMapSvg
+                                      view="front"
+                                      selectedMuscle={ex.muscle}
+                                      primaryMuscles={[ex.muscle]}
+                                      onSelectMuscle={() => onSelectMuscle('pectoralis_major_sternal')}
+                                    />
+                                  )}
                                 />
                                 <div className="w-full space-y-1.5 text-[11px]">
                                   {ex.tip && (
@@ -1666,6 +2075,92 @@ export default function App() {
                         })}
                       </div>
                     </section>
+
+                    {/* 28-Muscle Weekly Volume Bars (Engagement-Weighted) */}
+                    <section className="mizan-card rounded-3xl p-5 space-y-3">
+                      <h2 className="text-sm font-semibold text-[#F8FAFC]">
+                        الحجم الأسبوعي الفعلي (28 عضلة)
+                      </h2>
+                      <div className="space-y-2">
+                        {ALL_MUSCLE_IDS.filter(
+                          (m) => analytics.weeklyVolume28[m].effectiveSets > 0
+                        )
+                          .sort(
+                            (a, b) =>
+                              analytics.weeklyVolume28[b].effectiveSets -
+                              analytics.weeklyVolume28[a].effectiveSets
+                          )
+                          .slice(0, 12)
+                          .map((m) => {
+                            const item = analytics.weeklyVolume28[m];
+                            const pct = Math.min(
+                              100,
+                              Math.round((item.effectiveSets / item.meta.weeklyCeilingSets) * 100)
+                            );
+                            const barColor =
+                              item.status === 'high'
+                                ? RECOVERY_COLORS.fatigued
+                                : item.status === 'optimal'
+                                  ? RECOVERY_COLORS.ready
+                                  : RECOVERY_COLORS.recovering;
+                            return (
+                              <div key={m} className="space-y-1 text-[11px] tabular-nums">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[#CBD5E1]">{item.meta.nameAr}</span>
+                                  <span style={{ color: barColor }} className="font-semibold">
+                                    {item.effectiveSets} / {item.meta.weeklyOptimalSets} جولة
+                                  </span>
+                                </div>
+                                <div className="h-1.5 w-full rounded-full bg-white/[0.05] overflow-hidden">
+                                  <div
+                                    style={{ width: `${pct}%`, backgroundColor: barColor }}
+                                    className="h-full rounded-full"
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        {ALL_MUSCLE_IDS.every(
+                          (m) => analytics.weeklyVolume28[m].effectiveSets === 0
+                        ) && (
+                          <p className="text-xs text-[#64748B]">
+                            لا توجد جولات مسجلة هذا الأسبوع بعد.
+                          </p>
+                        )}
+                      </div>
+                    </section>
+
+                    {/* RPE-Aware e1RM Trends (excluding >12 eff reps) */}
+                    {analytics.e1rmTrends.length > 0 && (
+                      <section className="mizan-card rounded-3xl p-5 space-y-3">
+                        <h2 className="text-sm font-semibold text-[#F8FAFC]">
+                          اتجاه القوة المقدّرة (e1RM)
+                        </h2>
+                        <div className="space-y-2.5">
+                          {analytics.e1rmTrends.map((tr) => {
+                            const first = tr.points[0];
+                            const last = tr.points[tr.points.length - 1];
+                            const diffKg = Math.round((last.e1rmKg - first.e1rmKg) * 10) / 10;
+                            return (
+                              <div
+                                key={tr.exerciseName}
+                                className="rounded-2xl bg-[#080C11]/75 border border-white/[0.06] px-3.5 py-2.5 flex items-center justify-between text-xs tabular-nums"
+                              >
+                                <span className="text-[#F8FAFC] truncate">{tr.exerciseName}</span>
+                                <span
+                                  className={
+                                    diffKg >= 0 ? 'text-[#2DD4BF] font-bold' : 'text-[#E5B869] font-bold'
+                                  }
+                                >
+                                  {kgToDisplay(last.e1rmKg, unit)} {unit} (
+                                  {diffKg >= 0 ? `+${kgToDisplay(diffKg, unit)}` : kgToDisplay(diffKg, unit)})
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    )}
 
                     <section className="mizan-card rounded-3xl p-5 space-y-3">
                       <div className="flex items-center gap-2">
@@ -1847,6 +2342,20 @@ export default function App() {
                         onChange={handleImportJsonBackup}
                         className="hidden"
                       />
+                      <input
+                        ref={glbFileRef}
+                        type="file"
+                        accept=".glb,model/gltf-binary"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const url = URL.createObjectURL(file);
+                          setCustomGlbUrl(url);
+                          setSyncNotice('تم تحميل نموذج GLB مخصص للمعاينة في العارض 3D.');
+                          e.target.value = '';
+                        }}
+                        className="hidden"
+                      />
 
                       <div className="grid grid-cols-2 gap-2">
                         <button
@@ -1871,7 +2380,7 @@ export default function App() {
                           className="min-h-[44px] rounded-xl bg-white/[0.05] border border-white/[0.08] text-[11px] text-[#CBD5E1] flex items-center justify-center gap-1.5"
                         >
                           <Download className="h-3.5 w-3.5 text-[#2DD4BF]" />
-                          <span>نسخة JSON</span>
+                          <span>نسخة كاملة v3 (JSON)</span>
                         </button>
                         <button
                           type="button"
@@ -1879,9 +2388,26 @@ export default function App() {
                           className="min-h-[44px] rounded-xl bg-white/[0.05] border border-white/[0.08] text-[11px] text-[#CBD5E1] flex items-center justify-center gap-1.5"
                         >
                           <Upload className="h-3.5 w-3.5 text-[#E5B869]" />
-                          <span>استرجاع JSON</span>
+                          <span>استيراد v3 (دمج آمن)</span>
                         </button>
                       </div>
+
+                      {lastSyncInfo && (
+                        <p className="text-[11px] text-[#94A3B8] tabular-nums">
+                          آخر مزامنة: {lastSyncInfo.summary}
+                        </p>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => glbFileRef.current?.click()}
+                        className="w-full min-h-[44px] rounded-xl bg-white/[0.04] border border-dashed border-white/[0.15] text-[11px] text-[#CBD5E1] flex items-center justify-center gap-1.5"
+                      >
+                        <Upload className="h-3.5 w-3.5 text-[#2DD4BF]" />
+                        <span>
+                          {customGlbUrl ? 'تغيير نموذج التشريح 3D (.glb)' : 'تجربة نموذج تشريح مخصص (.glb)'}
+                        </span>
+                      </button>
 
                       {history.slice(0, 6).map((w) => (
                         <div
@@ -1945,6 +2471,48 @@ export default function App() {
                     className="min-h-[46px] rounded-2xl bg-white/[0.06] border border-white/[0.12] text-xs font-semibold text-[#CBD5E1]"
                   >
                     تجاهل الحصة
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Backup v3 Merge Confirmation Preview Dialog */}
+          {pendingBackupV3 && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+            >
+              <div className="w-full max-w-[380px] mizan-card rounded-3xl p-5 space-y-4 border border-[#2DD4BF]/35">
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-[#2DD4BF]">
+                    معاينة النسخة الاحتياطية (Schema v3)
+                  </p>
+                  <p className="text-sm font-bold text-[#F8FAFC]">
+                    دمج ذكي بدون تكرار السجلات
+                  </p>
+                  <div className="rounded-2xl bg-[#080C11] border border-white/10 p-3 text-xs space-y-1 tabular-nums text-[#CBD5E1]">
+                    <p>الجلسات: {pendingBackupV3.preview.workoutCount}</p>
+                    <p>إجمالي الجولات: {pendingBackupV3.preview.totalSetCount}</p>
+                    <p>القياسات: {pendingBackupV3.preview.measurementCount}</p>
+                    <p>أسابيع التخفيف: {pendingBackupV3.preview.deloadCount}</p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={confirmMergeBackupV3}
+                    className="min-h-[46px] rounded-2xl bg-[#2DD4BF] text-[#0B0F14] text-xs font-bold"
+                  >
+                    تأكيد الدمج
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingBackupV3(null)}
+                    className="min-h-[46px] rounded-2xl bg-white/[0.06] border border-white/[0.12] text-xs font-semibold text-[#CBD5E1]"
+                  >
+                    إلغاء
                   </button>
                 </div>
               </div>

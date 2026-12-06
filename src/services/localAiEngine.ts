@@ -8,6 +8,15 @@ import {
   hasConfiguredRemoteBackend,
   readJsonSafe,
 } from './apiClient';
+import {
+  AZM_EXERCISE_LIBRARY_V2,
+  generateRuleBasedProgram,
+  validateTrainingProgram,
+  type AggregateTrainingSummary,
+  type ExerciseV2,
+  type TrainingProgramPlan,
+  type UserProgramRequest,
+} from '../shared/training';
 
 const DIRECT_GEMINI_MODELS = [
   'gemini-3.5-flash-lite',
@@ -547,4 +556,112 @@ export async function runSmartDocAnalysis(params: {
   }
 
   throw new Error('لتحليل الملفات على الهاتف، أضف مفتاح Gemini API أو رابط خادم مِيزَان.');
+}
+
+export async function generateAiTrainingProgram(params: {
+  req: UserProgramRequest;
+  summary: AggregateTrainingSummary;
+  allowAi: boolean;
+  customExercises?: ExerciseV2[];
+}): Promise<{
+  program: TrainingProgramPlan;
+  usedFallback: boolean;
+  rejectionReasons: string[];
+  modelLabel: string;
+}> {
+  const fallback = generateRuleBasedProgram(params.req);
+
+  if (!params.allowAi) {
+    return {
+      program: fallback,
+      usedFallback: true,
+      rejectionReasons: [],
+      modelLabel: 'المصمم العلمي المحلي (بدون إرسال بيانات)',
+    };
+  }
+
+  if (hasConfiguredRemoteBackend()) {
+    try {
+      const res = await authFetch('/api/ai/training-program', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          request: params.req,
+          summary: params.summary,
+        }),
+      });
+      const data = await readJsonSafe<{
+        program?: unknown;
+        model?: string;
+        usedFallback?: boolean;
+        rejectionReasons?: string[];
+      }>(res);
+      if (res.ok && data?.program) {
+        const check = validateTrainingProgram(
+          data.program,
+          params.req,
+          fallback,
+          params.customExercises
+        );
+        return {
+          program: check.program,
+          usedFallback: Boolean(data.usedFallback || check.usedFallback),
+          rejectionReasons:
+            check.reasons.length > 0 ? check.reasons : data.rejectionReasons || [],
+          modelLabel: data.model || 'gemini-4-hydrogen',
+        };
+      }
+    } catch {
+      // Fall through cleanly to BYOK or rule-based engine
+    }
+  }
+
+  if (getGeminiApiKey()) {
+    try {
+      const catalog = AZM_EXERCISE_LIBRARY_V2.filter((ex) =>
+        params.req.availableEquipment.includes(ex.equipment)
+      )
+        .map((ex) => `${ex.id}: ${ex.nameAr}`)
+        .join('\n');
+
+      const { text: raw, model } = await callDirectGemini({
+        systemInstruction:
+          'أنت مصمم برامج تدريب رياضي علمي لتطبيق مِيزَان. أخرج JSON فقط بالحقول: titleAr, splitAr, rationaleAr, days:[{dayIndex,titleAr,focusAr,exercises:[{exerciseId,sets,repRange:[min,max],targetRpe,noteAr}]}]. استخدم حصراً exerciseId من القائمة المرسلة فقط.',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `ملخص رقمي فقط:\n${JSON.stringify(params.summary)}\n\nالتمارين المتاحة:\n${catalog}`,
+              },
+            ],
+          },
+        ],
+        jsonMode: true,
+      });
+
+      const parsed = parseJsonClean<unknown>(raw);
+      const check = validateTrainingProgram(
+        parsed,
+        params.req,
+        fallback,
+        params.customExercises
+      );
+      return {
+        program: check.program,
+        usedFallback: check.usedFallback,
+        rejectionReasons: check.reasons,
+        modelLabel: `${model} (مباشر)`,
+      };
+    } catch {
+      // Fall through to validated rule-based engine
+    }
+  }
+
+  return {
+    program: fallback,
+    usedFallback: true,
+    rejectionReasons: [],
+    modelLabel: 'المصمم العلمي المحلي (بدون نت)',
+  };
 }

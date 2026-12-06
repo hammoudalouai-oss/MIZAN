@@ -10,19 +10,24 @@ interface MuscleRecoverySvgProps {
   onSelectMuscle: (muscle: MuscleGroupId) => void;
 }
 
+import { RECOVERY_COLORS } from '../../shared/training/trainingScience';
+
 function getMuscleFill(recoveryPercent: number): {
   fill: string;
   stroke: string;
   opacity: number;
 } {
   if (recoveryPercent >= 85) {
-    return { fill: '#2DD4BF', stroke: '#5EEAD4', opacity: 0.42 };
+    return { fill: RECOVERY_COLORS.ready, stroke: '#5EEAD4', opacity: 0.45 };
   }
-  if (recoveryPercent >= 45) {
-    return { fill: '#E5B869', stroke: '#F3CF8A', opacity: 0.44 };
+  if (recoveryPercent >= 60) {
+    return { fill: RECOVERY_COLORS.recovering, stroke: '#F3CF8A', opacity: 0.48 };
   }
-  // Warm amber fatigue glow (zero harsh red)
-  return { fill: '#D97706', stroke: '#F59E0B', opacity: 0.52 };
+  if (recoveryPercent >= 30) {
+    return { fill: RECOVERY_COLORS.fatigued, stroke: '#FBBF24', opacity: 0.52 };
+  }
+  // Calm deep orange-amber for heavy fatigue (zero harsh red)
+  return { fill: RECOVERY_COLORS.veryFatigued, stroke: '#EA580C', opacity: 0.56 };
 }
 
 export const MuscleRecoverySvg: React.FC<MuscleRecoverySvgProps> = ({

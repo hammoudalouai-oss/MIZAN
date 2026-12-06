@@ -19,6 +19,12 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@mizan/training": [
+        "./src/shared/training/index.ts"
+      ],
+      "@mizan/training/*": [
+        "./src/shared/training/*"
       ]
     },
     "allowImportingTsExtensions": true,

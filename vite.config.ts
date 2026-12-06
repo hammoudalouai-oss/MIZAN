@@ -31,6 +31,7 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
+        '@mizan/training': path.resolve(import.meta.dirname, 'src/shared/training'),
       },
     },
     build: {

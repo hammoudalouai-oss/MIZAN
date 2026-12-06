@@ -44,14 +44,18 @@ export const AzmBodyMapSvg: React.FC<AzmBodyMapSvgProps> = ({
         fill = '#2DD4BF';
         fillOpacity = isSelected ? 0.72 : 0.38;
         stroke = isSelected ? '#F8FAFC' : '#2DD4BF';
-      } else if (pct >= 45) {
+      } else if (pct >= 60) {
         fill = '#E5B869';
         fillOpacity = isSelected ? 0.72 : 0.44;
         stroke = isSelected ? '#F8FAFC' : '#E5B869';
-      } else {
+      } else if (pct >= 30) {
         fill = '#F59E0B';
         fillOpacity = isSelected ? 0.76 : 0.5;
         stroke = isSelected ? '#F8FAFC' : '#F59E0B';
+      } else {
+        fill = '#C2410C';
+        fillOpacity = isSelected ? 0.8 : 0.58;
+        stroke = isSelected ? '#F8FAFC' : '#C2410C';
       }
     } else if (isSelected) {
       fill = '#2DD4BF';

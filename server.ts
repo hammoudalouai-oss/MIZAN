@@ -23,6 +23,17 @@ import {
   trackLiveSession,
   verifyWsClient,
 } from './server/security.ts';
+import {
+  AZM_EXERCISE_LIBRARY_V2,
+  generateRuleBasedProgram,
+  validateTrainingProgram,
+  type AggregateTrainingSummary,
+  type EquipmentKind,
+  type MuscleId,
+  type ProgramExperience,
+  type ProgramGoal,
+  type UserProgramRequest,
+} from './src/shared/training/index.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1026,6 +1037,165 @@ async function startServer() {
       });
     } catch (err: unknown) {
       const parsedErr = parseGeminiErrorPayload(err, 'تعذر إجراء التحليل الشامل.');
+      res.status(parsedErr.statusCode).json({ error: parsedErr.message });
+    }
+  });
+
+  // 2C. AI Training Program Generator & Validator (aggregate-only summary -> validated plan)
+  app.post('/api/ai/training-program', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'مفتاح Gemini API غير متاح على الخادم (GEMINI_API_KEY).',
+        fallbackAvailable: true,
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      request?: Partial<UserProgramRequest>;
+      summary?: Partial<AggregateTrainingSummary>;
+    };
+
+    const rawReq = body.request ?? {};
+    const safeGoal: ProgramGoal =
+      rawReq.goal === 'strength' ||
+      rawReq.goal === 'recomp' ||
+      rawReq.goal === 'general'
+        ? rawReq.goal
+        : 'hypertrophy';
+    const safeExp: ProgramExperience =
+      rawReq.experience === 'beginner' || rawReq.experience === 'advanced'
+        ? rawReq.experience
+        : 'intermediate';
+    const validEquip: EquipmentKind[] = [
+      'barbell',
+      'dumbbell',
+      'machine',
+      'cable',
+      'bodyweight',
+    ];
+    const safeEquip = Array.isArray(rawReq.availableEquipment)
+      ? rawReq.availableEquipment.filter((e): e is EquipmentKind =>
+          validEquip.includes(e as EquipmentKind)
+        )
+      : (['barbell', 'dumbbell', 'bodyweight'] as EquipmentKind[]);
+
+    const safeRequest: UserProgramRequest = {
+      daysPerWeek: Math.min(6, Math.max(2, Math.round(Number(rawReq.daysPerWeek) || 3))),
+      availableEquipment: safeEquip.length > 0 ? safeEquip : ['bodyweight'],
+      goal: safeGoal,
+      experience: safeExp,
+      sessionMinutes: Math.min(90, Math.max(30, Math.round(Number(rawReq.sessionMinutes) || 50))),
+      injuries: Array.isArray(rawReq.injuries)
+        ? rawReq.injuries
+            .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            .slice(0, 6)
+            .map((x) => x.trim().slice(0, 48))
+        : [],
+      weakPoints: Array.isArray(rawReq.weakPoints)
+        ? (rawReq.weakPoints.filter((x): x is MuscleId => typeof x === 'string').slice(0, 5))
+        : [],
+    };
+
+    const fallback = generateRuleBasedProgram(safeRequest);
+    const catalogLines = AZM_EXERCISE_LIBRARY_V2.filter((ex) =>
+      safeRequest.availableEquipment.includes(ex.equipment)
+    )
+      .map((ex) => `${ex.id}: ${ex.nameAr} (${ex.equipment})`)
+      .join('\n');
+
+    const safeSummary = {
+      avgReadinessPct: Number(body.summary?.avgReadinessPct ?? 100),
+      fatiguedMuscles: Array.isArray(body.summary?.fatiguedMuscles)
+        ? body.summary!.fatiguedMuscles.slice(0, 6)
+        : [],
+      weeklyEffectiveSets: body.summary?.weeklyEffectiveSets ?? {},
+    };
+
+    const systemInstruction = [
+      'أنت مصمم برامج تدريب رياضي علمي لتطبيق مِيزَان وعَزْم.',
+      'استخدم حصراً معرّفات التمارين (exerciseId) الموجودة في القائمة المعتمدة فقط. لا تخترع أي معرّف تمرين.',
+      'احترم الإصابات ولا تدرج تمارين تضغط على منطقة الإصابة، والتزم بعدد الأيام والمعدات المتاحة فقط.',
+      'أخرج خطة منظمة بالعربية الواضحة بأرقام لاتينية (0-9).',
+    ].join('\n');
+
+    const prompt = [
+      `المتطلبات: أيام/أسبوع=${safeRequest.daysPerWeek} | الهدف=${safeRequest.goal} | الخبرة=${safeRequest.experience} | مدة الحصة=${safeRequest.sessionMinutes}د`,
+      `المعدات المتاحة: ${safeRequest.availableEquipment.join(', ')}`,
+      `الإصابات: ${safeRequest.injuries.join('، ') || 'لا يوجد'}`,
+      `نقاط التركيز الإضافية: ${safeRequest.weakPoints.join(', ') || 'توازن شامل'}`,
+      `ملخص التعافي والحجم الرقمي: متوسط الجاهزية ${safeSummary.avgReadinessPct}% | عضلات مجهدة: ${JSON.stringify(safeSummary.fatiguedMuscles)} | الحجم الأسبوعي الفعلي: ${JSON.stringify(safeSummary.weeklyEffectiveSets)}`,
+      `قائمة التمارين المعتمدة (exerciseId: الاسم):\n${catalogLines}`,
+    ].join('\n\n');
+
+    try {
+      const { result: response, usedModel } = await runWithTransientFallback(
+        'gemini-4-hydrogen',
+        (modelId) =>
+          ai.models.generateContent({
+            model: modelId,
+            contents: prompt,
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  titleAr: { type: Type.STRING },
+                  splitAr: { type: Type.STRING },
+                  rationaleAr: { type: Type.STRING },
+                  days: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        dayIndex: { type: Type.INTEGER },
+                        titleAr: { type: Type.STRING },
+                        focusAr: { type: Type.STRING },
+                        exercises: {
+                          type: Type.ARRAY,
+                          items: {
+                            type: Type.OBJECT,
+                            properties: {
+                              exerciseId: { type: Type.STRING },
+                              sets: { type: Type.INTEGER },
+                              repRange: {
+                                type: Type.ARRAY,
+                                items: { type: Type.INTEGER },
+                              },
+                              targetRpe: { type: Type.NUMBER },
+                              noteAr: { type: Type.STRING },
+                            },
+                            required: ['exerciseId', 'sets', 'repRange', 'targetRpe'],
+                          },
+                        },
+                      },
+                      required: ['dayIndex', 'titleAr', 'focusAr', 'exercises'],
+                    },
+                  },
+                },
+                required: ['titleAr', 'splitAr', 'rationaleAr', 'days'],
+              },
+              ...(modelId === 'gemini-4-hydrogen'
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                : {}),
+            },
+          })
+      );
+
+      const rawText = response.text?.trim();
+      const parsed = rawText ? (JSON.parse(rawText) as unknown) : null;
+      const validation = validateTrainingProgram(parsed, safeRequest, fallback);
+
+      res.json({
+        model: usedModel,
+        program: validation.program,
+        usedFallback: validation.usedFallback,
+        rejectionReasons: validation.reasons,
+      });
+    } catch (err: unknown) {
+      const parsedErr = parseGeminiErrorPayload(err, 'تعذر توليد برنامج التدريب عبر Gemini.');
       res.status(parsedErr.statusCode).json({ error: parsedErr.message });
     }
   });

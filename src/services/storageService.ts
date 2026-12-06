@@ -130,6 +130,17 @@ function normalizeMizanState(raw: MizanState): MizanState {
           sleepLogs: raw.body.sleepLogs || [],
           hydrationLogs: raw.body.hydrationLogs || [],
           unlockedGearIds: raw.body.unlockedGearIds || [],
+          deloadHistory: Array.isArray(raw.body.deloadHistory) ? raw.body.deloadHistory : [],
+          deloadDismissedUntil:
+            typeof raw.body.deloadDismissedUntil === 'string'
+              ? raw.body.deloadDismissedUntil
+              : null,
+          customExercises: Array.isArray(raw.body.customExercises)
+            ? raw.body.customExercises
+            : [],
+          aiProgramConsent: Boolean(raw.body.aiProgramConsent),
+          activeProgram: raw.body.activeProgram ?? null,
+          lastFullSyncMeta: raw.body.lastFullSyncMeta ?? null,
         }
       : defaultBody,
     focus: raw.focus

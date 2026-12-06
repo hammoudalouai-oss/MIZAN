@@ -1,10 +1,33 @@
+import {
+  AZM_EXERCISE_LIBRARY_V2,
+  EQUIPMENT_AR_TO_EN,
+  EQUIPMENT_EN_TO_AR,
+  buildLibraryMuscleResolver,
+  collapse28To6Groups,
+  computeBestE1RMFromSets,
+  detectDeload,
+  findExerciseV2,
+  getPrimaryGroup6ForExercise,
+  getSecondaryGroups6ForExercise,
+  muscleRecovery,
+  weeklyVolume,
+  type DeloadDetectionResult,
+  type EngineWorkoutSession,
+  type ExerciseV2,
+  type MuscleId,
+  type MuscleRecoveryItem,
+  type MuscleVolumeItem,
+  type TrainingSetInput,
+} from '@mizan/training';
 import type { ExerciseMotionType } from '../components/Exercise3DAnimation';
 import {
   formatLatinArabicDate,
   isoToLocalDateKey,
   kgToDisplay,
   localDateKey,
+  type AzmSetType,
   type AzmUnit,
+  type CoreSetDetail,
 } from '../core/workoutSession';
 
 export type MuscleGroupId = 'chest' | 'back' | 'shoulders' | 'arms' | 'legs' | 'core';
@@ -18,10 +41,84 @@ export interface AzmExerciseDef {
   tip?: string;
   motionType?: ExerciseMotionType;
   isCustom?: boolean;
+  v2?: ExerciseV2;
+}
+
+const TEMPLATE_TO_LEGACY_MOTION: Record<string, ExerciseMotionType> = {
+  horizontal_press: 'push_horizontal',
+  incline_press: 'push_incline',
+  fly: 'push_horizontal',
+  dip: 'tricep',
+  vertical_pull: 'pull_vertical',
+  horizontal_row: 'row_horizontal',
+  hinge: 'hinge',
+  vertical_press: 'press_overhead',
+  lateral_raise: 'press_overhead',
+  shrug: 'row_horizontal',
+  curl: 'curl',
+  triceps_extension: 'tricep',
+  carry: 'curl',
+  squat: 'squat',
+  lunge: 'squat',
+  hip_thrust: 'hinge',
+  calf_raise: 'squat',
+  crunch: 'core_plank',
+  plank: 'core_plank',
+  rotation: 'core_plank',
+};
+
+export function toExerciseV2(
+  ex: AzmExerciseDef,
+  customExercises?: AzmExerciseDef[]
+): ExerciseV2 {
+  if (ex.v2) return ex.v2;
+  const matched = findExerciseV2(
+    ex.id,
+    ex.nameEn,
+    customExercises?.map((c) => c.v2).filter((x): x is ExerciseV2 => Boolean(x))
+  );
+  if (matched) return matched;
+
+  const fallbackMuscles: Record<MuscleGroupId, ExerciseV2['muscles']> = {
+    chest: { pectoralis_major_sternal: 'primary', deltoid_anterior: 'secondary' },
+    back: { latissimus_dorsi: 'primary', rhomboids: 'secondary' },
+    shoulders: { deltoid_lateral: 'primary', deltoid_anterior: 'secondary' },
+    arms: { biceps_brachii: 'primary', triceps_lateral_medial: 'secondary' },
+    legs: { quadriceps: 'primary', gluteus_maximus: 'secondary' },
+    core: { rectus_abdominis: 'primary', transverse_abdominis: 'secondary' },
+  };
+  return {
+    id: ex.id,
+    nameAr: ex.nameAr,
+    nameEn: ex.nameEn,
+    equipment: EQUIPMENT_AR_TO_EN[ex.equipment] ?? 'barbell',
+    muscles: fallbackMuscles[ex.muscle] ?? { rectus_abdominis: 'primary' },
+    template:
+      ex.muscle === 'chest'
+        ? 'horizontal_press'
+        : ex.muscle === 'back'
+          ? 'horizontal_row'
+          : ex.muscle === 'shoulders'
+            ? 'vertical_press'
+            : ex.muscle === 'arms'
+              ? 'curl'
+              : ex.muscle === 'legs'
+                ? 'squat'
+                : 'plank',
+    params: { stance: 'standard', tempo: '2-1-2' },
+    repRange: [8, 12],
+    incrementKg: 2.5,
+    targetRpe: 8,
+    tip: ex.tip,
+    isCustom: ex.isCustom,
+  };
 }
 
 export function getExerciseMotionType(ex: AzmExerciseDef): ExerciseMotionType {
   if (ex.motionType) return ex.motionType;
+  if (ex.v2?.template && TEMPLATE_TO_LEGACY_MOTION[ex.v2.template]) {
+    return TEMPLATE_TO_LEGACY_MOTION[ex.v2.template];
+  }
   const l = `${ex.id} ${ex.nameEn}`.toLowerCase();
   if (/incline/.test(l) && ex.muscle === 'chest') return 'push_incline';
   if (ex.muscle === 'chest') return 'push_horizontal';
@@ -38,6 +135,7 @@ export function getExerciseMotionType(ex: AzmExerciseDef): ExerciseMotionType {
 }
 
 export function getSecondaryMuscles(ex: AzmExerciseDef): MuscleGroupId[] {
+  if (ex.v2) return getSecondaryGroups6ForExercise(ex.v2);
   switch (ex.muscle) {
     case 'chest':
       return ['shoulders', 'arms'];
@@ -67,12 +165,15 @@ export interface AzmWorkoutRecord {
   createdAt: string;
   muscles: MuscleGroupId[];
   exercises: Array<{
+    exerciseId?: string;
     name: string;
     sets: number;
     reps: number;
     weightKg: number;
+    setDetails?: CoreSetDetail[];
   }>;
   totalVolumeKg: number;
+  durationSec?: number;
 }
 
 export const MUSCLE_LABELS: Record<MuscleGroupId, string> = {
@@ -84,79 +185,16 @@ export const MUSCLE_LABELS: Record<MuscleGroupId, string> = {
   core: 'البطن والجذع',
 };
 
-export const AZM_EXERCISE_LIBRARY: AzmExerciseDef[] = [
-  // Chest (10)
-  { id: 'bench_press', nameAr: 'ضغط صدر مسطح بالبار', nameEn: 'Barbell Bench Press', muscle: 'chest', equipment: 'بار', tip: 'ثبّت لوحي الكتف للخلف وانزل لمنتصف الصدر' },
-  { id: 'incline_db', nameAr: 'ضغط صدر عالي بالدمبل', nameEn: 'Incline Dumbbell Press', muscle: 'chest', equipment: 'دمبل', tip: 'زاوية المقعد 30 درجة لتحفيز الصدر العلوي' },
-  { id: 'incline_bb', nameAr: 'ضغط صدر عالي بالبار', nameEn: 'Incline Barbell Press', muscle: 'chest', equipment: 'بار' },
-  { id: 'flat_db_press', nameAr: 'ضغط صدر مسطح بالدمبل', nameEn: 'Dumbbell Bench Press', muscle: 'chest', equipment: 'دمبل' },
-  { id: 'cable_fly', nameAr: 'تفتيح صدر بالكابل', nameEn: 'Cable Chest Fly', muscle: 'chest', equipment: 'كابل', tip: 'حافظ على انحناء طفيف في المرفق طوال الحركة' },
-  { id: 'pec_deck', nameAr: 'تفتيح صدر على الجهاز (الفراشة)', nameEn: 'Pec Deck Machine', muscle: 'chest', equipment: 'جهاز' },
-  { id: 'chest_dips', nameAr: 'متوازي للصدر', nameEn: 'Weighted Chest Dips', muscle: 'chest', equipment: 'وزن الجسم' },
-  { id: 'pushups', nameAr: 'ضغط وزن الجسم', nameEn: 'Push-Ups', muscle: 'chest', equipment: 'وزن الجسم' },
-  { id: 'decline_press', nameAr: 'ضغط صدر سفلي بالجهاز', nameEn: 'Decline Chest Press', muscle: 'chest', equipment: 'جهاز' },
-  { id: 'db_fly', nameAr: 'تفتيح صدر بالدمبل', nameEn: 'Dumbbell Fly', muscle: 'chest', equipment: 'دمبل' },
-
-  // Back (10)
-  { id: 'pullups', nameAr: 'عقلة سحب علوي', nameEn: 'Pull-Ups', muscle: 'back', equipment: 'وزن الجسم', tip: 'اسحب بمرفقيك نحو الأسفل دون أرجحة' },
-  { id: 'barbell_row', nameAr: 'تجديف بالبار', nameEn: 'Barbell Bent-Over Row', muscle: 'back', equipment: 'بار', tip: 'ظهر مستقيم بزاوية 45 درجة' },
-  { id: 'lat_pulldown', nameAr: 'سحب علوي واسع', nameEn: 'Lat Pulldown', muscle: 'back', equipment: 'كابل' },
-  { id: 'close_lat_pulldown', nameAr: 'سحب علوي قبضة ضيقة', nameEn: 'Close-Grip Lat Pulldown', muscle: 'back', equipment: 'كابل' },
-  { id: 'deadlift', nameAr: 'رفعة ميتة تقليدية', nameEn: 'Deadlift', muscle: 'back', equipment: 'بار', tip: 'شد الجذع وادفع الأرض بقدميك' },
-  { id: 'seated_cable_row', nameAr: 'تجديف جالس بالكابل', nameEn: 'Seated Cable Row', muscle: 'back', equipment: 'كابل' },
-  { id: 'single_arm_db_row', nameAr: 'تجديف دمبل بذراع واحدة', nameEn: 'Single-Arm Dumbbell Row', muscle: 'back', equipment: 'دمبل' },
-  { id: 't_bar_row', nameAr: 'تجديف T-Bar', nameEn: 'T-Bar Row', muscle: 'back', equipment: 'بار' },
-  { id: 'straight_arm_pulldown', nameAr: 'سحب مستقيم لللاتس بالكابل', nameEn: 'Straight-Arm Pulldown', muscle: 'back', equipment: 'كابل' },
-  { id: 'back_extension', nameAr: 'تمديد أسفل الظهر', nameEn: 'Back Extension', muscle: 'back', equipment: 'وزن الجسم' },
-
-  // Shoulders (10)
-  { id: 'ohp', nameAr: 'ضغط كتف أمامي بالبار', nameEn: 'Overhead Press', muscle: 'shoulders', equipment: 'بار', tip: 'تجنب تقوس أسفل الظهر' },
-  { id: 'db_shoulder_press', nameAr: 'ضغط كتف جالس بالدمبل', nameEn: 'Dumbbell Shoulder Press', muscle: 'shoulders', equipment: 'دمبل' },
-  { id: 'lateral_raise', nameAr: 'رفرفة جانبية بالدمبل', nameEn: 'Dumbbell Lateral Raise', muscle: 'shoulders', equipment: 'دمبل', tip: 'ارفع حتى مستوى الكتف بتحكم' },
-  { id: 'cable_lateral_raise', nameAr: 'رفرفة جانبية بالكابل', nameEn: 'Cable Lateral Raise', muscle: 'shoulders', equipment: 'كابل' },
-  { id: 'face_pull', nameAr: 'سحب للوجه بالكابل', nameEn: 'Cable Face Pull', muscle: 'shoulders', equipment: 'كابل', tip: 'ممتاز لصحة الكتف الخلفي والتوازن' },
-  { id: 'rear_delt_fly', nameAr: 'رفرفة كتف خلفي على الجهاز', nameEn: 'Reverse Pec Deck', muscle: 'shoulders', equipment: 'جهاز' },
-  { id: 'arnold_press', nameAr: 'ضغط أرنولد بالدمبل', nameEn: 'Arnold Press', muscle: 'shoulders', equipment: 'دمبل' },
-  { id: 'front_raise', nameAr: 'رفرفة أمامية بالدمبل', nameEn: 'Dumbbell Front Raise', muscle: 'shoulders', equipment: 'دمبل' },
-  { id: 'upright_row', nameAr: 'سحب عمودي للكتف بالكابل', nameEn: 'Cable Upright Row', muscle: 'shoulders', equipment: 'كابل' },
-  { id: 'shrugs', nameAr: 'هز الأكتاف للترابيس', nameEn: 'Dumbbell Shrugs', muscle: 'shoulders', equipment: 'دمبل' },
-
-  // Arms (10)
-  { id: 'barbell_curl', nameAr: 'بايسبس بالبار المستقيم', nameEn: 'Barbell Bicep Curl', muscle: 'arms', equipment: 'بار' },
-  { id: 'ez_bar_curl', nameAr: 'بايسبس بالبار المتعرج (EZ)', nameEn: 'EZ-Bar Curl', muscle: 'arms', equipment: 'بار' },
-  { id: 'hammer_curl', nameAr: 'بايسبس هامر بالدمبل', nameEn: 'Hammer Curl', muscle: 'arms', equipment: 'دمبل' },
-  { id: 'incline_db_curl', nameAr: 'بايسبس مائل بالدمبل', nameEn: 'Incline Dumbbell Curl', muscle: 'arms', equipment: 'دمبل' },
-  { id: 'preacher_curl', nameAr: 'بايسبس على مسند الواعظ', nameEn: 'Preacher Curl', muscle: 'arms', equipment: 'جهاز' },
-  { id: 'tricep_pushdown', nameAr: 'ترايسبس بالحبل بالكابل', nameEn: 'Tricep Rope Pushdown', muscle: 'arms', equipment: 'كابل' },
-  { id: 'overhead_tricep', nameAr: 'تمديد ترايسبس فوق الرأس', nameEn: 'Overhead Tricep Extension', muscle: 'arms', equipment: 'كابل' },
-  { id: 'skull_crusher', nameAr: 'ترايسبس نائم بالبار المتعرج', nameEn: 'Skull Crushers', muscle: 'arms', equipment: 'بار' },
-  { id: 'tricep_dips', nameAr: 'متوازي للترايسبس', nameEn: 'Tricep Dips', muscle: 'arms', equipment: 'وزن الجسم' },
-  { id: 'wrist_curl', nameAr: 'تقوية الساعد بالدمبل', nameEn: 'Wrist Curl', muscle: 'arms', equipment: 'دمبل' },
-
-  // Legs (12)
-  { id: 'squat', nameAr: 'سكوات بالبار', nameEn: 'Barbell Back Squat', muscle: 'legs', equipment: 'بار', tip: 'افتح الركبتين باتجاه أصابع القدم' },
-  { id: 'front_squat', nameAr: 'سكوات أمامي بالبار', nameEn: 'Front Squat', muscle: 'legs', equipment: 'بار' },
-  { id: 'rdl', nameAr: 'رفعة رومانية للخلفية', nameEn: 'Romanian Deadlift', muscle: 'legs', equipment: 'بار', tip: 'ادفع الورك للخلف مع ثبات الركبتين' },
-  { id: 'leg_press', nameAr: 'دفع الأرجل بالجهاز', nameEn: 'Leg Press', muscle: 'legs', equipment: 'جهاز' },
-  { id: 'bulgarian_split', nameAr: 'سكوات بلغاري بالدمبل', nameEn: 'Bulgarian Split Squat', muscle: 'legs', equipment: 'دمبل' },
-  { id: 'lunges', nameAr: 'طعن مشي بالدمبل', nameEn: 'Dumbbell Lunges', muscle: 'legs', equipment: 'دمبل' },
-  { id: 'leg_extension', nameAr: 'رفرفة أمامية للأرجل (كوادز)', nameEn: 'Leg Extension', muscle: 'legs', equipment: 'جهاز' },
-  { id: 'leg_curl', nameAr: 'ثني خلفية الأرجل (هامسترينغ)', nameEn: 'Seated Leg Curl', muscle: 'legs', equipment: 'جهاز' },
-  { id: 'hip_thrust', nameAr: 'دفع الورك بالبار', nameEn: 'Barbell Hip Thrust', muscle: 'legs', equipment: 'بار' },
-  { id: 'standing_calf', nameAr: 'سمانة واقف بالجهاز', nameEn: 'Standing Calf Raise', muscle: 'legs', equipment: 'جهاز' },
-  { id: 'seated_calf', nameAr: 'سمانة جالس', nameEn: 'Seated Calf Raise', muscle: 'legs', equipment: 'جهاز' },
-  { id: 'goblet_squat', nameAr: 'سكوات كوبليت بالدمبل', nameEn: 'Goblet Squat', muscle: 'legs', equipment: 'دمبل' },
-
-  // Core (8)
-  { id: 'plank', nameAr: 'بلانك ثبات', nameEn: 'Plank', muscle: 'core', equipment: 'وزن الجسم' },
-  { id: 'hanging_leg_raise', nameAr: 'رفع الأرجل معلقاً', nameEn: 'Hanging Leg Raise', muscle: 'core', equipment: 'وزن الجسم' },
-  { id: 'cable_crunch', nameAr: 'طحن البطن بالكابل', nameEn: 'Cable Crunch', muscle: 'core', equipment: 'كابل' },
-  { id: 'ab_wheel', nameAr: 'عجلة البطن', nameEn: 'Ab Wheel Rollout', muscle: 'core', equipment: 'وزن الجسم' },
-  { id: 'russian_twist', nameAr: 'التفاف روسي للخواصر', nameEn: 'Russian Twist', muscle: 'core', equipment: 'دمبل' },
-  { id: 'pallof_press', nameAr: 'ضغط بالوف لمقاومة الدوران', nameEn: 'Pallof Press', muscle: 'core', equipment: 'كابل' },
-  { id: 'bicycle_crunch', nameAr: 'بطن دراجة', nameEn: 'Bicycle Crunch', muscle: 'core', equipment: 'وزن الجسم' },
-  { id: 'dead_bug', nameAr: 'تمرين الحشرة الميتة للجذع', nameEn: 'Dead Bug', muscle: 'core', equipment: 'وزن الجسم' },
-];
+export const AZM_EXERCISE_LIBRARY: AzmExerciseDef[] = AZM_EXERCISE_LIBRARY_V2.map((v2) => ({
+  id: v2.id,
+  nameAr: v2.nameAr,
+  nameEn: v2.nameEn,
+  muscle: getPrimaryGroup6ForExercise(v2),
+  equipment: EQUIPMENT_EN_TO_AR[v2.equipment],
+  tip: v2.tip,
+  motionType: TEMPLATE_TO_LEGACY_MOTION[v2.template],
+  v2,
+}));
 
 export const AZM_ROUTINE_TEMPLATES: AzmRoutineTemplate[] = [
   {
@@ -275,6 +313,35 @@ export interface AzmBodyMeasurement {
   armCm?: number;
 }
 
+export function toEngineWorkouts(history: AzmWorkoutRecord[]): EngineWorkoutSession[] {
+  return history.map((w) => ({
+    id: w.id,
+    createdAt: w.createdAt,
+    exercises: w.exercises.map((ex) => {
+      const sets: TrainingSetInput[] =
+        ex.setDetails && ex.setDetails.length > 0
+          ? ex.setDetails.map((sd) => ({
+              weightKg: sd.weightKg,
+              reps: sd.reps,
+              rpe: sd.rpe,
+              type: sd.type as AzmSetType,
+              done: sd.done,
+            }))
+          : Array.from({ length: Math.max(1, ex.sets || 1) }, () => ({
+              weightKg: ex.weightKg,
+              reps: ex.reps,
+              type: 'working' as const,
+              done: true,
+            }));
+      return {
+        exerciseId: ex.exerciseId,
+        name: ex.name,
+        sets,
+      };
+    }),
+  }));
+}
+
 export interface AzmAnalyticsSummary {
   totalWorkouts: number;
   totalVolumeKg: number;
@@ -282,6 +349,13 @@ export interface AzmAnalyticsSummary {
   muscleSetsCounts: Record<MuscleGroupId, number>;
   muscleVolumeKg: Record<MuscleGroupId, number>;
   muscleRecoveryPercents: Record<MuscleGroupId, number>;
+  recovery28: Record<MuscleId, MuscleRecoveryItem>;
+  weeklyVolume28: Record<MuscleId, MuscleVolumeItem>;
+  deload: DeloadDetectionResult;
+  e1rmTrends: Array<{
+    exerciseName: string;
+    points: Array<{ dateKey: string; e1rmKg: number }>;
+  }>;
   personalRecords: Array<{
     exerciseName: string;
     bestWeightKg: number;
@@ -289,18 +363,14 @@ export interface AzmAnalyticsSummary {
   }>;
 }
 
-const RECOVERY_HOURS_BY_MUSCLE: Record<MuscleGroupId, number> = {
-  chest: 64,
-  back: 68,
-  legs: 72,
-  shoulders: 52,
-  arms: 48,
-  core: 48,
-};
-
 export function computeAzmAnalytics(
   history: AzmWorkoutRecord[],
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  options?: {
+    customExercises?: AzmExerciseDef[];
+    lastDeloadAtMs?: number | null;
+    lowMizanReadinessLast5Days?: boolean;
+  }
 ): AzmAnalyticsSummary {
   const muscleSessionCounts: Record<MuscleGroupId, number> = {
     chest: 0,
@@ -326,65 +396,91 @@ export function computeAzmAnalytics(
     legs: 0,
     core: 0,
   };
-  const lastTrainedMs: Partial<Record<MuscleGroupId, number>> = {};
 
   const prMap = new Map<string, { bestWeightKg: number; best1RM: number }>();
+  const trendMap = new Map<string, Array<{ dateKey: string; e1rmKg: number; ts: number }>>();
   let totalVolumeKg = 0;
 
   for (const w of history) {
     totalVolumeKg += w.totalVolumeKg || 0;
-    const wMs = Date.parse(w.createdAt);
+    const dateKey = isoToLocalDateKey(w.createdAt);
+    const ts = Date.parse(w.createdAt) || 0;
+
     for (const m of w.muscles) {
       if (m in muscleSessionCounts) {
         muscleSessionCounts[m] += 1;
-        if (Number.isFinite(wMs)) {
-          lastTrainedMs[m] = Math.max(lastTrainedMs[m] ?? 0, wMs);
-        }
       }
     }
+
     for (const ex of w.exercises) {
       const inferred = inferMuscle(ex.name);
       muscleSetsCounts[inferred] += Math.max(0, ex.sets || 0);
       muscleVolumeKg[inferred] += Math.round((ex.sets || 0) * (ex.reps || 0) * (ex.weightKg || 0));
 
-      const oneRm = estimateOneRepMax(ex.weightKg, ex.reps);
+      const setsInput: TrainingSetInput[] =
+        ex.setDetails && ex.setDetails.length > 0
+          ? ex.setDetails
+          : Array.from({ length: Math.max(1, ex.sets) }, () => ({
+              weightKg: ex.weightKg,
+              reps: ex.reps,
+              type: 'working' as const,
+              done: true,
+            }));
+
+      // Exclude low-confidence (>12 eff reps) from PR/e1RM trends cleanly
+      const { bestE1RMKg } = computeBestE1RMFromSets(setsInput);
+      const fallback1RM = bestE1RMKg > 0 ? bestE1RMKg : estimateOneRepMax(ex.weightKg, ex.reps);
+
+      if (bestE1RMKg > 0) {
+        const series = trendMap.get(ex.name) ?? [];
+        series.push({ dateKey, e1rmKg: bestE1RMKg, ts });
+        trendMap.set(ex.name, series);
+      }
+
       const existing = prMap.get(ex.name);
       if (!existing) {
-        prMap.set(ex.name, { bestWeightKg: ex.weightKg, best1RM: oneRm });
+        prMap.set(ex.name, { bestWeightKg: ex.weightKg, best1RM: fallback1RM });
       } else {
         prMap.set(ex.name, {
           bestWeightKg: Math.max(existing.bestWeightKg, ex.weightKg),
-          best1RM: Math.max(existing.best1RM, oneRm),
+          best1RM: Math.max(existing.best1RM, fallback1RM),
         });
       }
     }
   }
 
-  const muscleRecoveryPercents: Record<MuscleGroupId, number> = {
-    chest: 100,
-    back: 100,
-    shoulders: 100,
-    arms: 100,
-    legs: 100,
-    core: 100,
-  };
-  (Object.keys(muscleRecoveryPercents) as MuscleGroupId[]).forEach((m) => {
-    const last = lastTrainedMs[m];
-    if (!last) {
-      muscleRecoveryPercents[m] = 100;
-      return;
-    }
-    const elapsedHrs = Math.max(0, (nowMs - last) / 3600_000);
-    muscleRecoveryPercents[m] = Math.min(
-      100,
-      Math.round((elapsedHrs / RECOVERY_HOURS_BY_MUSCLE[m]) * 100)
-    );
+  const customV2 = (options?.customExercises ?? [])
+    .map((c) => toExerciseV2(c))
+    .filter(Boolean);
+  const resolver = buildLibraryMuscleResolver(customV2);
+  const engineWorkouts = toEngineWorkouts(history);
+
+  const recovery28 = muscleRecovery(engineWorkouts, nowMs, 1.0, resolver);
+  const weeklyVolume28 = weeklyVolume(engineWorkouts, nowMs, resolver);
+  const muscleRecoveryPercents = collapse28To6Groups(recovery28);
+  const deload = detectDeload({
+    workouts: engineWorkouts,
+    nowMs,
+    lastDeloadAtMs: options?.lastDeloadAtMs ?? null,
+    lowMizanReadinessLast5Days: options?.lowMizanReadinessLast5Days ?? false,
+    resolver,
   });
 
   const personalRecords = Array.from(prMap.entries())
     .map(([exerciseName, stats]) => ({ exerciseName, ...stats }))
     .sort((a, b) => b.best1RM - a.best1RM)
     .slice(0, 12);
+
+  const e1rmTrends = Array.from(trendMap.entries())
+    .filter(([, pts]) => pts.length >= 2)
+    .map(([exerciseName, pts]) => ({
+      exerciseName,
+      points: pts
+        .sort((a, b) => a.ts - b.ts)
+        .slice(-6)
+        .map(({ dateKey, e1rmKg }) => ({ dateKey, e1rmKg })),
+    }))
+    .slice(0, 5);
 
   return {
     totalWorkouts: history.length,
@@ -393,6 +489,10 @@ export function computeAzmAnalytics(
     muscleSetsCounts,
     muscleVolumeKg,
     muscleRecoveryPercents,
+    recovery28,
+    weeklyVolume28,
+    deload,
+    e1rmTrends,
     personalRecords,
   };
 }
